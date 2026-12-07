@@ -30,7 +30,7 @@ void checkCuda(cudaError_t result, const char* operation) {
 
 int main() {
     int size = 4096;
-    int repeats = 5;
+    int repeats = 10;
 
     unsigned long long elements =
         static_cast<unsigned long long>(size) * size;

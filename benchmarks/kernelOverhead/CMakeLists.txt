@@ -3,17 +3,29 @@ add_executable(
     matrixMul.cu
 )
 
-set_property(
-    TARGET matrixMulOverhead
-    PROPERTY CUDA_ARCHITECTURES "${PROFILER_SAMPLE_CUDA_ARCHITECTURES}"
+add_executable(
+    softmaxOverhead
+    softmax.cu
 )
 
-target_link_libraries(
-    matrixMulOverhead
-    PRIVATE CUDA::cudart
+add_executable(
+    vectorAddOverhead
+    vectorAdd.cu
 )
 
-target_link_options(
-    matrixMulOverhead
-    PRIVATE -rdynamic
-)
+foreach(target matrixMulOverhead softmaxOverhead vectorAddOverhead)
+    set_property(
+        TARGET ${target}
+        PROPERTY CUDA_ARCHITECTURES "${PROFILER_SAMPLE_CUDA_ARCHITECTURES}"
+    )
+
+    target_link_libraries(
+        ${target}
+        PRIVATE CUDA::cudart
+    )
+
+    target_link_options(
+        ${target}
+        PRIVATE -rdynamic
+    )
+endforeach()

@@ -120,6 +120,8 @@ matrix_mul.svg
   non-stall режим;
 - `--show-all-stalls` - не отбрасывать `STALL_NONE` и показать все причины,
   которые вернул CUPTI;
+- `--activity-buffer-kb` - размер CUPTI activity-буфера в килобайтах, от 64
+  до 65536. По умолчанию используется 1024 КБ;
 - `-f` или `--freq` - частота CPU-сэмплирования в герцах для non-stall режима.
   Например `-f 99`;
 - `-p` или `--profile` - профиль фильтрации CPU-фреймов: `minimal`, `standard`,
@@ -134,6 +136,17 @@ matrix_mul.svg
 - `debug` - показывается всё, включая внутренности самого профилировщика.
 
 Для CPU `perf_event` нужен `sudo`. Для stall mode `sudo` не нужен.
+
+Например, запустить stall mode с периодом 1024 GPU-цикла и activity-буфером
+256 КБ можно так:
+
+```bash
+build/cuprof \
+  --stall-mode \
+  --sampling-period-exp 10 \
+  --activity-buffer-kb 256 \
+  build/samples/matrixMul/matrixMul
+```
 
 В проекте есть несколько готовых CUDA-примеров:
 
