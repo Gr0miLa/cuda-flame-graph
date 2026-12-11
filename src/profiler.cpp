@@ -259,7 +259,7 @@ uint64_t CudaProfiler::process_pc_sampling_records(
     return unmatched_count;
 }
 
-void CudaProfiler::finalize() {
+void CudaProfiler::finalize(FILE* output) {
     if (!initialized_ || finalized_) return;
     finalized_ = true;
 
@@ -340,8 +340,10 @@ void CudaProfiler::finalize() {
     fprintf(stderr, "Filter profile: standard (APP + CUDA_API + SYSTEM)\n");
     fprintf(stderr, "===========================\n\n");
     
-    for (auto const& [stack, count] : aggregated) {
-        printf("%s %lu\n", stack.c_str(), count);
+    if (output != nullptr) {
+        for (auto const& [stack, count] : aggregated) {
+            fprintf(output, "%s %lu\n", stack.c_str(), count);
+        }
     }
     
     cpu_profiler.release();

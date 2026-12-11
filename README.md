@@ -75,6 +75,7 @@ CPU стек -> cudaLaunchKernel -> kernel -> SASS инструкция -> пр�
 
 ```text
 matrix_mul.folded
+matrix_mul.stdout
 matrix_mul_sass.folded
 matrix_mul.stderr
 matrix_mul_sass.stderr
@@ -128,6 +129,8 @@ matrix_mul.svg
   которые вернул CUPTI;
 - `--activity-buffer-kb` - размер CUPTI activity-буфера в килобайтах, от 4
   до 65536. По умолчанию используется 1024 КБ;
+- `--folded-output` - записать folded-профиль в отдельный файл, не смешивая его
+  со стандартным выводом исследуемой программы;
 - `-f` или `--freq` - частота CPU-сэмплирования в герцах для non-stall режима.
   Например `-f 99`;
 - `-p` или `--profile` - профиль фильтрации CPU-фреймов: `minimal`, `standard`,
@@ -166,6 +169,7 @@ build/cuprof \
   --stall-mode \
   --sampling-period-exp 10 \
   --activity-buffer-kb 256 \
+  --folded-output results/stall/matrix_mul.folded \
   build/samples/matrixMul/matrixMul
 ```
 

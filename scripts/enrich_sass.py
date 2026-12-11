@@ -361,27 +361,25 @@ def print_enrichment_stats(stats: EnrichmentStats) -> None:
         if stats.total_weight
         else 0.0
     )
-    print(f"rows read: {stats.rows_read}", file=sys.stderr)
+    print("\n=== SASS Enrichment Statistics ===", file=sys.stderr)
+    print(f"Folded rows read: {stats.rows_read}", file=sys.stderr)
     print(
-        f"unique kernel/PC pairs: {len(stats.unique_kernel_pc_pairs)}",
+        f"Unique kernel/PC pairs: {len(stats.unique_kernel_pc_pairs)}",
         file=sys.stderr,
     )
+    print(f"Resolved rows: {stats.resolved_rows}", file=sys.stderr)
+    print(f"Resolved weight: {stats.resolved_weight}", file=sys.stderr)
+    print(f"Unresolved rows: {stats.unresolved_rows}", file=sys.stderr)
+    print(f"Unresolved weight: {stats.unresolved_weight}", file=sys.stderr)
+    print(f"Ambiguous functions: {stats.ambiguous_functions}", file=sys.stderr)
     print(
-        f"resolved: rows={stats.resolved_rows}, weight={stats.resolved_weight}",
+        f"Architecture mismatches: {stats.architecture_mismatches}",
         file=sys.stderr,
     )
-    print(
-        f"unresolved: rows={stats.unresolved_rows}, weight={stats.unresolved_weight}",
-        file=sys.stderr,
-    )
-    print(f"ambiguous functions: {stats.ambiguous_functions}", file=sys.stderr)
-    print(
-        f"architecture mismatches: {stats.architecture_mismatches}",
-        file=sys.stderr,
-    )
-    print(f"malformed rows: {stats.malformed_rows}", file=sys.stderr)
-    print(f"resolution by rows: {row_percent:.3f}%", file=sys.stderr)
-    print(f"resolution by weight: {weight_percent:.3f}%", file=sys.stderr)
+    print(f"Malformed rows: {stats.malformed_rows}", file=sys.stderr)
+    print(f"Resolution by rows: {row_percent:.3f}%", file=sys.stderr)
+    print(f"Resolution by weight: {weight_percent:.3f}%", file=sys.stderr)
+    print("==================================", file=sys.stderr)
 
 
 def _parse_arguments(argv: Sequence[str]) -> argparse.Namespace:

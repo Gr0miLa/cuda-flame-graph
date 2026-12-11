@@ -104,6 +104,7 @@ fi
 target=("$@")
 enrich_script="${project_dir}/scripts/enrich_sass.py"
 raw_folded="${output_prefix}.folded"
+application_stdout="${output_prefix}.stdout"
 profiler_stderr="${output_prefix}.stderr"
 sass_folded="${output_prefix}_sass.folded"
 sass_stderr="${output_prefix}_sass.stderr"
@@ -131,6 +132,7 @@ rm -f -- "$sass_folded" "$sass_stderr" "$svg_output" || \
 collection_command=(
     "$cuprof_path"
     --stall-mode
+    --folded-output "$raw_folded"
 )
 if [[ -n "$sampling_period_exponent" ]]; then
     collection_command+=(--sampling-period-exp "$sampling_period_exponent")
@@ -138,7 +140,7 @@ else
     collection_command+=(--sampling-period "$sampling_period")
 fi
 collection_command+=("${target[@]}")
-if ! "${collection_command[@]}" >"$raw_folded" 2>"$profiler_stderr"; then
+if ! "${collection_command[@]}" >"$application_stdout" 2>"$profiler_stderr"; then
     fail "не удалось снять профиль. Подробности: $profiler_stderr"
 fi
 [[ -s "$raw_folded" ]] || fail "получился пустой raw-файл: $raw_folded"
@@ -165,7 +167,11 @@ if [[ -n "$flamegraph_path" ]]; then
     [[ -s "$svg_output" ]] || fail "получился пустой SVG: $svg_output"
 fi
 
-printf '%s\n' "Готово:" "  raw:  $raw_folded" "  SASS: $sass_folded"
+printf '%s\n' \
+    "Готово:" \
+    "  stdout: $application_stdout" \
+    "  raw:    $raw_folded" \
+    "  SASS:   $sass_folded"
 if [[ -n "$flamegraph_path" ]]; then
     printf '  SVG:  %s\n' "$svg_output"
 fi

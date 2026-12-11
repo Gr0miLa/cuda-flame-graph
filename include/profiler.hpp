@@ -5,6 +5,7 @@
 #include "stack_resolver.hpp"
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <cupti.h>
 #include <cxxabi.h>
@@ -96,7 +97,7 @@ public:
     void set_frequency(int freq);
 
     void init();
-    void finalize();
+    void finalize(FILE* output);
 
 };
 

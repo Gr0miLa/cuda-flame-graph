@@ -12,7 +12,31 @@ extern "C" {
 
     __attribute__((destructor))
     void finalize_trace() {
-        CudaProfiler::instance().finalize();
+        FILE* output = stdout;
+        const char* output_path = std::getenv("PTI_FOLDED_OUTPUT");
+
+        if (output_path != nullptr && output_path[0] != '\0') {
+            output = std::fopen(output_path, "w");
+            if (output == nullptr) {
+                std::fprintf(
+                    stderr,
+                    "Error: Cannot open folded output file '%s'.\n",
+                    output_path
+                );
+            }
+        }
+
+        CudaProfiler::instance().finalize(output);
+
+        if (output != nullptr && output != stdout) {
+            if (std::fclose(output) != 0) {
+                std::fprintf(
+                    stderr,
+                    "Warning: Failed to close folded output file '%s'.\n",
+                    output_path
+                );
+            }
+        }
     }
 
     void SetToolEnv() {
@@ -30,6 +54,7 @@ extern "C" {
         printf("                            Options: min, low, mid, high, max\n");
         printf("  --sampling-period-exp <n> Set period to 2^n GPU cycles (n: 5..31)\n");
         printf("  --activity-buffer-kb <n>  Set CUPTI activity buffer size in KB (default: 1024)\n");
+        printf("  --folded-output <path>    Write folded profile to a file\n");
         printf("  --show-all-stalls         Show all stall reasons including STALL_NONE\n");
         printf("  -h, --help                Show this help message and exit\n");
         printf("\nProfiles:\n");
@@ -133,6 +158,25 @@ extern "C" {
                         stderr,
                         "Error: --activity-buffer-kb requires a value.\n"
                     );
+                    Usage();
+                    exit(1);
+                }
+            } else if (strcmp(arg, "--folded-output") == 0) {
+                if (i + 1 < argc && argv[i + 1][0] != '\0') {
+                    FILE* output = std::fopen(argv[i + 1], "w");
+                    if (output == nullptr) {
+                        std::fprintf(
+                            stderr,
+                            "Error: Cannot open folded output file '%s'.\n",
+                            argv[i + 1]
+                        );
+                        exit(1);
+                    }
+                    std::fclose(output);
+                    setenv("PTI_FOLDED_OUTPUT", argv[i + 1], 1);
+                    i += 2;
+                } else {
+                    fprintf(stderr, "Error: --folded-output requires a path.\n");
                     Usage();
                     exit(1);
                 }
