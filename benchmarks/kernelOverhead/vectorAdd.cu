@@ -1,8 +1,10 @@
 #include <cuda_runtime.h>
 
 #include <cmath>
+#include <climits>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 #include <vector>
 
 
@@ -22,9 +24,38 @@ void checkCuda(cudaError_t result, const char* operation) {
     }
 }
 
-int main() {
+int parsePositive(const char* text, const char* option) {
+    char* end = nullptr;
+    long value = std::strtol(text, &end, 10);
+
+    if (end == text || *end != '\0' || value <= 0 || value > INT_MAX) {
+        std::cerr << "Invalid value for " << option << ": " << text << '\n';
+        std::exit(EXIT_FAILURE);
+    }
+
+    return static_cast<int>(value);
+}
+
+int main(int argc, char** argv) {
     int size = 128 * 1024 * 1024;
     int repeats = 10;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string argument = argv[i];
+
+        if (argument == "--size" && i + 1 < argc) {
+            size = parsePositive(argv[++i], "--size");
+        } else if (argument == "--repeats" && i + 1 < argc) {
+            repeats = parsePositive(argv[++i], "--repeats");
+        } else if (argument == "-h" || argument == "--help") {
+            std::cout << "Usage: vectorAddOverhead [--size N] [--repeats N]\n";
+            return EXIT_SUCCESS;
+        } else {
+            std::cerr << "Unknown or incomplete option: " << argument << '\n';
+            return EXIT_FAILURE;
+        }
+    }
+
     size_t bytes = static_cast<size_t>(size) * sizeof(float);
 
     std::vector<float> a(size, 1.5f);

@@ -8,5 +8,6 @@ tests/
 *.folded
 __pycache__/
 *.pyc
+.venv/
 
 temp.cpp
