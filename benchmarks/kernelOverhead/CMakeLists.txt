@@ -18,7 +18,12 @@ add_executable(
     gelu.cu
 )
 
-foreach(target matrixMulOverhead softmaxOverhead vectorAddOverhead geluOverhead)
+add_executable(
+    conv2dOverhead
+    conv2d.cu
+)
+
+foreach(target matrixMulOverhead softmaxOverhead vectorAddOverhead geluOverhead conv2dOverhead)
     set_property(
         TARGET ${target}
         PROPERTY CUDA_ARCHITECTURES "${PROFILER_SAMPLE_CUDA_ARCHITECTURES}"

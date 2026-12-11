@@ -49,7 +49,7 @@ GROUP_COLUMNS = [
     "period_exp", "period_cycles", "buffer_kb",
 ]
 
-KERNEL_ORDER = ["matrixMul", "softmax", "vectorAdd", "gelu"]
+KERNEL_ORDER = ["matrixMul", "conv2d", "softmax", "vectorAdd", "gelu"]
 
 
 def parse_arguments():

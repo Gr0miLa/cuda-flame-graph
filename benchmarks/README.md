@@ -5,7 +5,7 @@
 ```bash
 cmake --build build \
   --target cuprof matrixMulOverhead softmaxOverhead vectorAddOverhead \
-  geluOverhead -j11
+  geluOverhead conv2dOverhead -j11
 ```
 
 ## Общий эксперимент
@@ -41,6 +41,8 @@ benchmark вместе с профилировщиком. По умолчани�
 
 Периоды, размеры activity-буфера и входные данные задаются в начале
 `run_kernel_overhead.sh`. Порядок запусков автоматически перемешивается.
+Скрипт запускает MatrixMul, Conv2D, Softmax, VectorAdd и GELU. Для Conv2D
+используются квадратные изображения, а их стороны задаются в `conv2d_sizes`.
 
 Результат сохраняется в:
 

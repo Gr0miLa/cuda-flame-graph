@@ -24,6 +24,7 @@ gelu_sizes=(
     $((64 * 1024 * 1024))
     $((128 * 1024 * 1024))
 )
+conv2d_sizes=(2048 4096)
 reference_period=12
 reference_buffer=1024
 timestamp="$(date +%Y%m%d_%H%M%S)"
@@ -102,7 +103,7 @@ fi
     fail "не установлены зависимости анализа; см. benchmarks/README.md"
 command -v shuf >/dev/null 2>&1 || fail "не найден shuf"
 
-benchmarks=(matrixMul softmax vectorAdd gelu)
+benchmarks=(matrixMul softmax vectorAdd gelu conv2d)
 for name in "${benchmarks[@]}"; do
     binary="${build_dir}/benchmarks/kernelOverhead/${name}Overhead"
     [[ -x "$binary" ]] || fail "не найден $binary; сначала соберите бенчмарки"
@@ -156,6 +157,7 @@ finish_experiment() {
         printf 'softmax_columns\t%s\n' "$softmax_columns"
         printf 'vector_sizes\t%s\n' "${vector_sizes[*]}"
         printf 'gelu_sizes\t%s\n' "${gelu_sizes[*]}"
+        printf 'conv2d_sizes\t%s\n' "${conv2d_sizes[*]}"
         printf 'reference_period_exp\t%s\n' "$reference_period"
         printf 'reference_buffer_kb\t%s\n' "$reference_buffer"
         printf 'jobs\t%s\n' "$job_count"
@@ -236,6 +238,10 @@ for size in "${gelu_sizes[@]}"; do
     add_jobs gelu "size${size}" "$size" - -
 done
 
+for size in "${conv2d_sizes[@]}"; do
+    add_jobs conv2d "size${size}x${size}" "$size" - -
+done
+
 shuf "$jobs_file" > "${temp_dir}/jobs_shuffled.tsv"
 job_count="$(wc -l < "${temp_dir}/jobs_shuffled.tsv")"
 
@@ -258,6 +264,9 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
             ;;
         softmax)
             benchmark_args+=(--rows "$rows" --columns "$columns")
+            ;;
+        conv2d)
+            benchmark_args+=(--width "$size" --height "$size")
             ;;
     esac
 

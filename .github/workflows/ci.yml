@@ -20,6 +20,9 @@ jobs:
       - name: Check experiment script
         run: bash -n scripts/run_sampling_experiment.sh
 
+      - name: Check benchmark script
+        run: bash -n benchmarks/run_kernel_overhead.sh
+
   build:
     runs-on: ubuntu-latest
 
