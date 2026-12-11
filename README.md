@@ -99,10 +99,16 @@ matrix_mul.svg
 
 - `--sampling-period` - один из готовых периодов: `min`, `low`, `mid`, `high`
   или `max`. По умолчанию используется `low`. Чем меньше период, тем чаще
-  берутся сэмплы и тем выше overhead;
+  берутся сэмплы и тем выше overhead. Это не фиксированные значения: один и
+  тот же уровень может соответствовать разному числу циклов на разных GPU;
 - `--sampling-period-exp` - точный период `2^N` GPU-циклов, где N от 5 до 31.
   Например, `14` означает 16384 цикла. Этот флаг используется вместо
   `--sampling-period`.
+
+Описание готовых уровней и точного поля `samplingPeriod2` есть в
+[CUpti_ActivityPCSamplingConfig](https://docs.nvidia.com/cupti/12.8.1/api/structCUpti__ActivityPCSamplingConfig.html).
+Перечисление `min/low/mid/high/max` описано в
+[CUPTI Activity API](https://docs.nvidia.com/cupti/12.8/api/group__CUPTI__ACTIVITY__API.html).
 
 Остальные флаги `cuprof-sass` относятся к созданию итоговых файлов:
 
@@ -141,6 +147,16 @@ NVIDIA рекомендует для типичных нагрузок выби�
 1 до 10 МБ: маленькие буферы увеличивают частоту callback, а большие могут
 задерживать выдачу готовых данных. Поэтому по умолчанию оставлен 1 МБ. Меньшие значения нужны только для экспериментов.
 [Документация CUPTI: Buffer Management and Callbacks](https://docs.nvidia.com/cupti/main/main.html#buffer-management-and-callbacks).
+
+Activity-буфер хранит уже подготовленные CUPTI records на стороне программы.
+Он не задаёт частоту PC Sampling. Поэтому увеличение `--activity-buffer-kb`
+не обязано уменьшать `PC Sampling dropped samples`. В статистике выводятся две
+разные величины:
+
+- `PC Sampling dropped samples` — аппаратные PC-наблюдения, которые CUPTI не
+  смог сохранить;
+- `CUPTI activity records dropped` — готовые Activity records, потерянные при
+  передаче через activity-буферы.
 
 Например, запустить stall mode с периодом 1024 GPU-цикла и activity-буфером
 256 КБ можно так:
@@ -183,6 +199,10 @@ build/cuprof \
 
 CUPTI принимает показатель от 5 до 31. Сам период равен `2^N` циклов, поэтому
 произвольное число циклов указать нельзя.
+
+Подробнее о PC Sampling Activity API, его диапазоне периодов, record info и
+влиянии сериализации кернелов написано в
+[разделе PC Sampling документации CUPTI 12.8](https://docs.nvidia.com/cupti/12.8.1/main/main.html).
 
 ## Что делает cuprof-sass
 Внутри всё по-прежнему разделено на несколько простых шагов:
