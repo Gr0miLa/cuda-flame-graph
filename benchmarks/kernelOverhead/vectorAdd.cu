@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+__global__ void ProfilerWarmupKernel() {}
 
 __global__ void VectorAddKernel(const float* a, const float* b, float* c,
                                 int size) {
@@ -38,17 +39,23 @@ int parsePositive(const char* text, const char* option) {
 
 int main(int argc, char** argv) {
     int size = 128 * 1024 * 1024;
-    int repeats = 10;
+    bool steady_mode = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string argument = argv[i];
 
         if (argument == "--size" && i + 1 < argc) {
             size = parsePositive(argv[++i], "--size");
-        } else if (argument == "--repeats" && i + 1 < argc) {
-            repeats = parsePositive(argv[++i], "--repeats");
+        } else if (argument == "--mode" && i + 1 < argc) {
+            std::string mode = argv[++i];
+            if (mode == "steady") steady_mode = true;
+            else if (mode != "cold") {
+                std::cerr << "Mode must be cold or steady\n";
+                return EXIT_FAILURE;
+            }
         } else if (argument == "-h" || argument == "--help") {
-            std::cout << "Usage: vectorAddOverhead [--size N] [--repeats N]\n";
+            std::cout << "Usage: vectorAddOverhead [--size N] "
+                      << "[--mode cold|steady]\n";
             return EXIT_SUCCESS;
         } else {
             std::cerr << "Unknown or incomplete option: " << argument << '\n';
@@ -76,9 +83,11 @@ int main(int argc, char** argv) {
     int threads = 256;
     int blocks = (size + threads - 1) / threads;
 
-    VectorAddKernel<<<blocks, threads>>>(d_a, d_b, d_c, size);
-    checkCuda(cudaGetLastError(), "warm-up kernel launch");
-    checkCuda(cudaDeviceSynchronize(), "warm-up synchronization");
+    if (steady_mode) {
+        ProfilerWarmupKernel<<<1, 1>>>();
+        checkCuda(cudaGetLastError(), "profiler warm-up kernel launch");
+        checkCuda(cudaDeviceSynchronize(), "profiler warm-up synchronization");
+    }
 
     cudaEvent_t start;
     cudaEvent_t stop;
@@ -86,19 +95,16 @@ int main(int argc, char** argv) {
     checkCuda(cudaEventCreate(&stop), "create stop event");
     checkCuda(cudaEventRecord(start), "record start event");
 
-    for (int i = 0; i < repeats; ++i) {
-        VectorAddKernel<<<blocks, threads>>>(d_a, d_b, d_c, size);
-    }
+    VectorAddKernel<<<blocks, threads>>>(d_a, d_b, d_c, size);
 
     checkCuda(cudaEventRecord(stop), "record stop event");
     checkCuda(cudaEventSynchronize(stop), "wait for stop event");
 
-    float total_ms = 0.0f;
-    checkCuda(cudaEventElapsedTime(&total_ms, start, stop), "measure time");
+    float kernel_ms = 0.0f;
+    checkCuda(cudaEventElapsedTime(&kernel_ms, start, stop), "measure time");
     std::cerr << "VectorAddKernel size=" << size
-              << " repeats=" << repeats
-              << " total_ms=" << total_ms
-              << " average_ms=" << total_ms / repeats << '\n';
+              << " mode=" << (steady_mode ? "steady" : "cold")
+              << " kernel_ms=" << kernel_ms << '\n';
 
     checkCuda(cudaMemcpy(c.data(), d_c, bytes, cudaMemcpyDeviceToHost),
               "copy result to CPU");

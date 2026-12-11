@@ -118,10 +118,10 @@ extern "C" {
                     long buffer_kb = std::strtol(argv[i + 1], &end, 10);
 
                     if (end == argv[i + 1] || *end != '\0' ||
-                        buffer_kb < 64 || buffer_kb > 65536) {
+                        buffer_kb < 4 || buffer_kb > 65536) {
                         fprintf(
                             stderr,
-                            "Error: Activity buffer size must be from 64 to 65536 KB.\n"
+                            "Error: Activity buffer size must be from 4 to 65536 KB.\n"
                         );
                         exit(1);
                     }

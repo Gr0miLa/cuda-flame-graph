@@ -136,7 +136,7 @@ void CudaProfiler::init() {
         const long buffer_kb = std::strtol(buffer_env, &end, 10);
 
         if (end != buffer_env && *end == '\0' &&
-            buffer_kb >= 64 && buffer_kb <= 65536) {
+            buffer_kb >= 4 && buffer_kb <= 65536) {
             config.activity_buffer_size =
                 static_cast<size_t>(buffer_kb) * 1024;
         } else {
@@ -323,6 +323,20 @@ void CudaProfiler::finalize() {
     }
     
     fprintf(stderr, "CUPTI activity buffer: %zu KB\n", config.activity_buffer_size / 1024);
+    const uint64_t activity_capacity =
+        gpu_profiler->activity_buffer_capacity_bytes();
+    const uint64_t activity_valid =
+        gpu_profiler->activity_buffer_valid_bytes();
+    const double activity_utilization = activity_capacity == 0
+        ? 0.0
+        : 100.0 * static_cast<double>(activity_valid) /
+              static_cast<double>(activity_capacity);
+    fprintf(stderr, "CUPTI activity buffers completed: %lu\n",
+            gpu_profiler->activity_buffers_completed());
+    fprintf(stderr, "CUPTI activity buffer utilization: %.3f%%\n",
+            activity_utilization);
+    fprintf(stderr, "CUPTI activity records dropped: %lu\n",
+            gpu_profiler->activity_records_dropped());
     fprintf(stderr, "Filter profile: standard (APP + CUDA_API + SYSTEM)\n");
     fprintf(stderr, "===========================\n\n");
     

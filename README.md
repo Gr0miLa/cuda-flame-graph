@@ -120,7 +120,7 @@ matrix_mul.svg
   non-stall режим;
 - `--show-all-stalls` - не отбрасывать `STALL_NONE` и показать все причины,
   которые вернул CUPTI;
-- `--activity-buffer-kb` - размер CUPTI activity-буфера в килобайтах, от 64
+- `--activity-buffer-kb` - размер CUPTI activity-буфера в килобайтах, от 4
   до 65536. По умолчанию используется 1024 КБ;
 - `-f` или `--freq` - частота CPU-сэмплирования в герцах для non-stall режима.
   Например `-f 99`;
@@ -136,6 +136,11 @@ matrix_mul.svg
 - `debug` - показывается всё, включая внутренности самого профилировщика.
 
 Для CPU `perf_event` нужен `sudo`. Для stall mode `sudo` не нужен.
+
+NVIDIA рекомендует для типичных нагрузок выбирать Activity-буфер размером от
+1 до 10 МБ: маленькие буферы увеличивают частоту callback, а большие могут
+задерживать выдачу готовых данных. Поэтому по умолчанию оставлен 1 МБ. Меньшие значения нужны только для экспериментов.
+[Документация CUPTI: Buffer Management and Callbacks](https://docs.nvidia.com/cupti/main/main.html#buffer-management-and-callbacks).
 
 Например, запустить stall mode с периодом 1024 GPU-цикла и activity-буфером
 256 КБ можно так:

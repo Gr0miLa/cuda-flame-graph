@@ -24,22 +24,28 @@ except ImportError as error:
 
 
 REQUIRED_COLUMNS = {
-    "kernel", "input", "size", "rows", "columns", "kernel_repeats",
+    "kernel", "input", "size", "rows", "columns",
     "mode", "period_exp", "period_cycles", "buffer_kb", "run",
-    "total_ms", "average_ms", "wall_seconds", "pc_records",
+    "kernel_ms", "wall_seconds", "pc_records",
     "total_samples", "dropped_samples", "dropped_percent",
     "unmatched_records", "folded_rows",
 }
 
 NUMERIC_COLUMNS = [
-    "size", "rows", "columns", "kernel_repeats", "period_exp",
-    "period_cycles", "buffer_kb", "run", "total_ms", "average_ms",
+    "size", "rows", "columns", "period_exp",
+    "period_cycles", "buffer_kb", "run", "kernel_ms",
     "wall_seconds", "pc_records", "total_samples", "dropped_samples",
     "dropped_percent", "unmatched_records", "folded_rows",
 ]
 
+ACTIVITY_BUFFER_COLUMNS = [
+    "activity_buffers_completed",
+    "activity_buffer_utilization_percent",
+    "activity_records_dropped",
+]
+
 GROUP_COLUMNS = [
-    "kernel", "input", "size", "rows", "columns", "kernel_repeats",
+    "kernel", "input", "size", "rows", "columns",
     "period_exp", "period_cycles", "buffer_kb",
 ]
 
@@ -82,10 +88,15 @@ def read_runs(path):
     if not path.exists():
         raise FileNotFoundError(f"runs.tsv not found: {path}")
     frame = pd.read_csv(path, sep="\t", na_values=["-"])
+    if "kernel_ms" not in frame.columns and "average_ms" in frame.columns:
+        frame["kernel_ms"] = frame["average_ms"]
     missing = REQUIRED_COLUMNS - set(frame.columns)
     if missing:
         raise ValueError(f"runs.tsv is missing columns: {', '.join(sorted(missing))}")
-    for column in NUMERIC_COLUMNS:
+    for column in ACTIVITY_BUFFER_COLUMNS:
+        if column not in frame.columns:
+            frame[column] = math.nan
+    for column in NUMERIC_COLUMNS + ACTIVITY_BUFFER_COLUMNS:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     if frame.empty:
         raise ValueError("runs.tsv contains no measurements")
@@ -111,6 +122,13 @@ def quartiles(values):
         "q3": float(values.quantile(0.75)),
         "max": float(values.max()),
     }
+
+
+def optional_stat(values, operation):
+    values = pd.Series(values).dropna()
+    if values.empty:
+        return math.nan
+    return float(getattr(values, operation)())
 
 
 def bootstrap_overhead(baseline, profiled, samples, rng):
@@ -146,8 +164,8 @@ def build_extended_summary(runs, bootstrap_samples, seed):
                 f"baseline is absent for {values['kernel']} / {values['input']}"
             )
 
-        baseline_kernel = quartiles(baseline_group["average_ms"])
-        profiled_kernel = quartiles(group["average_ms"])
+        baseline_kernel = quartiles(baseline_group["kernel_ms"])
+        profiled_kernel = quartiles(group["kernel_ms"])
         baseline_wall = quartiles(baseline_group["wall_seconds"])
         profiled_wall = quartiles(group["wall_seconds"])
 
@@ -158,7 +176,7 @@ def build_extended_summary(runs, bootstrap_samples, seed):
             profiled_wall["median"] / baseline_wall["median"] - 1.0
         ) * 100.0
         kernel_ci = bootstrap_overhead(
-            baseline_group["average_ms"], group["average_ms"],
+            baseline_group["kernel_ms"], group["kernel_ms"],
             bootstrap_samples, rng,
         )
         application_ci = bootstrap_overhead(
@@ -195,6 +213,15 @@ def build_extended_summary(runs, bootstrap_samples, seed):
             "dropped_percent_max": float(group["dropped_percent"].max()),
             "unmatched_records_max": float(group["unmatched_records"].max()),
             "folded_rows_median": float(group["folded_rows"].median()),
+            "activity_buffers_completed_median": optional_stat(
+                group["activity_buffers_completed"], "median"
+            ),
+            "activity_buffer_utilization_percent_median": optional_stat(
+                group["activity_buffer_utilization_percent"], "median"
+            ),
+            "activity_records_dropped_max": optional_stat(
+                group["activity_records_dropped"], "max"
+            ),
         })
         rows.append(row)
 
@@ -349,7 +376,7 @@ def plot_timing_distribution(
                 values = selected[
                     (selected["input"] == input_name)
                     & (selected["mode"] == mode)
-                ]["average_ms"].dropna()
+                ]["kernel_ms"].dropna()
                 if values.empty:
                     medians.append(math.nan)
                     lower_errors.append(0.0)
@@ -525,6 +552,51 @@ def plot_buffer_comparison(summary, output, colors):
     save_figure(fig, output / "buffer_comparison.svg")
 
 
+def plot_activity_buffer_comparison(summary, output, period):
+    if summary["activity_buffers_completed_median"].isna().all():
+        return False
+
+    kernels = ordered_kernels(summary)
+    metrics = [
+        ("activity_buffers_completed_median", "Завершённые буферы"),
+        ("activity_buffer_utilization_percent_median", "Заполнение, %"),
+        ("activity_records_dropped_max", "Потерянные Activity records"),
+    ]
+    fig, axes = plt.subplots(
+        len(metrics), len(kernels),
+        figsize=(5 * len(kernels), 4 * len(metrics)), squeeze=False,
+    )
+
+    for column, kernel in enumerate(kernels):
+        kernel_rows = summary[
+            (summary["kernel"] == kernel)
+            & (summary["period_exp"] == period)
+        ]
+        size_column = "rows" if kernel == "softmax" else "size"
+        largest_size = kernel_rows[size_column].max()
+        selected = kernel_rows[kernel_rows[size_column] == largest_size]
+        selected = selected.sort_values("buffer_kb")
+        buffers = [int(value) for value in selected["buffer_kb"]]
+        input_name = selected["input"].iloc[0] if not selected.empty else "нет данных"
+
+        for row, (metric, ylabel) in enumerate(metrics):
+            axis = axes[row][column]
+            if not selected.empty:
+                axis.plot(
+                    selected["buffer_kb"], selected[metric],
+                    marker="o", linewidth=2,
+                )
+                axis.set_xscale("log", base=2)
+                axis.set_xticks(buffers, [f"{value} KB" for value in buffers])
+            axis.set_title(f"{kernel}: {input_name}, exp{period}")
+            axis.set_xlabel("Размер Activity-буфера")
+            axis.set_ylabel(ylabel)
+            axis.grid(alpha=0.25)
+
+    save_figure(fig, output / "activity_buffer_comparison.svg")
+    return True
+
+
 def build_report(
     summary, metadata, output, reference_period, reference_buffer,
     invalid_wall_times,
@@ -536,6 +608,9 @@ def build_report(
         (summary["application_overhead_percent"] < 0).sum()
     )
     empty_profiles = int((summary["pc_records_median"] <= 0).sum())
+    has_activity_buffer_data = not summary[
+        "activity_buffers_completed_median"
+    ].isna().all()
     period_table = summary.groupby("period_exp").agg(
         kernel_overhead_median=("kernel_overhead_percent", "median"),
         application_overhead_median=("application_overhead_percent", "median"),
@@ -558,8 +633,8 @@ def build_report(
         f"- Время начала: `{metadata.get('started_at', 'неизвестно')}`",
         f"- Продолжительность: `{metadata.get('elapsed_minutes', 'неизвестно')}` мин",
         f"- Внешних запусков каждой конфигурации: `{runs}`",
-        f"- Повторов кернела внутри CUDA Events: "
-        f"`{metadata.get('kernel_repeats', 'неизвестно')}`",
+        f"- Режим измерения кернела: "
+        f"`{metadata.get('kernel_mode', 'не указан')}`",
         "",
     ]
     if preliminary:
@@ -593,6 +668,7 @@ def build_report(
             f"{row.dropped_percent_max:.3f}% | {row.unmatched_records_max:.0f} |"
         )
 
+
     lines += [
         "",
         "## Правила интерпретации",
@@ -624,6 +700,13 @@ def build_report(
         f"{reference_buffer} КБ.",
         "- `dropped_heatmaps/` — карты потерь для всех измеренных буферов.",
         "- `buffer_comparison.svg` — сравнение размеров activity-буфера.",
+    ]
+    if has_activity_buffer_data:
+        lines += [
+            "- `activity_buffer_comparison.svg` — число завершённых буферов, "
+            "их заполнение и потери Activity records на крупнейшем входе.",
+        ]
+    lines += [
         "- `ai_context.json` — структурированные данные для последующего анализа с ИИ.",
         "",
     ]
@@ -722,6 +805,9 @@ def main():
     plot_dropped_heatmap(summary, output_directory, reference_buffer)
     plot_all_dropped_heatmaps(summary, output_directory)
     plot_buffer_comparison(summary, output_directory, colors)
+    plot_activity_buffer_comparison(
+        summary, output_directory, reference_period
+    )
     (
         period_table, preliminary, negative_kernel,
         negative_application, empty_profiles,

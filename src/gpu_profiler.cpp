@@ -134,6 +134,22 @@ uint64_t GpuProfiler::pc_sampling_record_info_count() const noexcept {
     return pc_sampling_data_.record_info_count;
 }
 
+uint64_t GpuProfiler::activity_buffers_completed() const noexcept {
+    return activity_buffers_completed_.load(std::memory_order_relaxed);
+}
+
+uint64_t GpuProfiler::activity_buffer_capacity_bytes() const noexcept {
+    return activity_buffer_capacity_bytes_.load(std::memory_order_relaxed);
+}
+
+uint64_t GpuProfiler::activity_buffer_valid_bytes() const noexcept {
+    return activity_buffer_valid_bytes_.load(std::memory_order_relaxed);
+}
+
+uint64_t GpuProfiler::activity_records_dropped() const noexcept {
+    return activity_records_dropped_.load(std::memory_order_relaxed);
+}
+
 void GpuProfiler::setup_pc_sampling() {
     CUcontext context = nullptr;
     cuCtxGetCurrent(&context);
@@ -323,6 +339,19 @@ void CUPTIAPI GpuProfiler::complete_activity_buffer(
                 break;
         }
     }
+
+    size_t dropped = 0;
+    const CUptiResult result =
+        cuptiActivityGetNumDroppedRecords(context, stream_id, &dropped);
+    if (result == CUPTI_SUCCESS) {
+        profiler->activity_records_dropped_.fetch_add(
+            static_cast<uint64_t>(dropped), std::memory_order_relaxed);
+    }
+    profiler->activity_buffers_completed_.fetch_add(1, std::memory_order_relaxed);
+    profiler->activity_buffer_capacity_bytes_.fetch_add(
+        static_cast<uint64_t>(size), std::memory_order_relaxed);
+    profiler->activity_buffer_valid_bytes_.fetch_add(
+        static_cast<uint64_t>(valid_size), std::memory_order_relaxed);
 
     free(buffer);
 }

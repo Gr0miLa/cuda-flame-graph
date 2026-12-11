@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+__global__ void ProfilerWarmupKernel() {}
 
 __global__ void MatrixMulKernel(const float* a, const float* b, float* c,
                                 int size) {
@@ -44,17 +45,23 @@ int parsePositive(const char* text, const char* option) {
 
 int main(int argc, char** argv) {
     int size = 4096;
-    int repeats = 10;
+    bool steady_mode = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string argument = argv[i];
 
         if (argument == "--size" && i + 1 < argc) {
             size = parsePositive(argv[++i], "--size");
-        } else if (argument == "--repeats" && i + 1 < argc) {
-            repeats = parsePositive(argv[++i], "--repeats");
+        } else if (argument == "--mode" && i + 1 < argc) {
+            std::string mode = argv[++i];
+            if (mode == "steady") steady_mode = true;
+            else if (mode != "cold") {
+                std::cerr << "Mode must be cold or steady\n";
+                return EXIT_FAILURE;
+            }
         } else if (argument == "-h" || argument == "--help") {
-            std::cout << "Usage: matrixMulOverhead [--size N] [--repeats N]\n";
+            std::cout << "Usage: matrixMulOverhead [--size N] "
+                      << "[--mode cold|steady]\n";
             return EXIT_SUCCESS;
         } else {
             std::cerr << "Unknown or incomplete option: " << argument << '\n';
@@ -98,10 +105,11 @@ int main(int argc, char** argv) {
         (size + threadsPerBlock.y - 1) / threadsPerBlock.y
     );
 
-    MatrixMulKernel<<<numBlocks, threadsPerBlock>>>(d_a, d_b, d_c, size);
-
-    checkCuda(cudaGetLastError(), "warm-up kernel launch");
-    checkCuda(cudaDeviceSynchronize(), "warm-up synchronization");
+    if (steady_mode) {
+        ProfilerWarmupKernel<<<1, 1>>>();
+        checkCuda(cudaGetLastError(), "profiler warm-up kernel launch");
+        checkCuda(cudaDeviceSynchronize(), "profiler warm-up synchronization");
+    }
 
     cudaEvent_t start;
     cudaEvent_t stop;
@@ -111,28 +119,23 @@ int main(int argc, char** argv) {
 
     checkCuda(cudaEventRecord(start), "record start event");
 
-    for (int i = 0; i < repeats; ++i) {
-        MatrixMulKernel<<<numBlocks, threadsPerBlock>>>(d_a, d_b, d_c, size);
-    }
+    MatrixMulKernel<<<numBlocks, threadsPerBlock>>>(d_a, d_b, d_c, size);
 
     checkCuda(cudaGetLastError(), "measured kernel launch");
     checkCuda(cudaEventRecord(stop), "record stop event");
     checkCuda(cudaEventSynchronize(stop), "wait for stop event");
 
-    float totalMilliseconds = 0.0f;
+    float kernelMilliseconds = 0.0f;
 
     checkCuda(
-        cudaEventElapsedTime(&totalMilliseconds, start, stop),
+        cudaEventElapsedTime(&kernelMilliseconds, start, stop),
         "calculate elapsed time"
     );
 
-    float averageMilliseconds = totalMilliseconds / repeats;
-
     std::cerr << "MatrixMulKernel"
               << " size=" << size
-              << " repeats=" << repeats
-              << " total_ms=" << totalMilliseconds
-              << " average_ms=" << averageMilliseconds
+              << " mode=" << (steady_mode ? "steady" : "cold")
+              << " kernel_ms=" << kernelMilliseconds
               << '\n';
     checkCuda(
         cudaMemcpy(c.data(), d_c, bytes, cudaMemcpyDeviceToHost),

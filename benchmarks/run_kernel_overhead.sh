@@ -10,23 +10,21 @@ wall_timer="${project_dir}/scripts/measure_wall_time.py"
 analysis_script="${project_dir}/scripts/analyze_kernel_overhead.py"
 analysis_python="${project_dir}/.venv/bin/python"
 runs=1
-kernel_repeats=10
-periods=(11 12 14 16 18 22 26)
-buffers=(64 256 1024 4096 16384 65536)
-matrix_sizes=(2048 3072 4096)
-softmax_rows=(16384 32768 65536)
+kernel_mode="steady"
+periods=(12)
+buffers=(4 8 16 32 64 128 256 512 1024)
+matrix_sizes=(2048 4096)
+softmax_rows=(16384 65536)
 softmax_columns=4096
 vector_sizes=(
     $((64 * 1024 * 1024))
-    $((96 * 1024 * 1024))
     $((128 * 1024 * 1024))
 )
 gelu_sizes=(
     $((64 * 1024 * 1024))
-    $((96 * 1024 * 1024))
     $((128 * 1024 * 1024))
 )
-reference_period=10
+reference_period=12
 reference_buffer=1024
 timestamp="$(date +%Y%m%d_%H%M%S)"
 output_dir="${project_dir}/benchmarks/results/kernel_overhead_${timestamp}"
@@ -37,8 +35,8 @@ usage() {
         "  benchmarks/run_kernel_overhead.sh [опции]" \
         "" \
         "Опции:" \
-        "  --runs N             Повторов каждой конфигурации (по умолчанию 1)" \
-        "  --kernel-repeats N    Запусков kernel внутри CUDA Events (по умолчанию 10)" \
+        "  --runs N             Независимых запусков каждой конфигурации (по умолчанию 1)" \
+        "  --mode РЕЖИМ         cold или steady (по умолчанию steady)" \
         "  --output ПАПКА       Папка для результатов" \
         "  -h, --help           Показать справку"
 }
@@ -70,9 +68,9 @@ while [[ $# -gt 0 ]]; do
             runs="$2"
             shift 2
             ;;
-        --kernel-repeats)
-            [[ $# -ge 2 ]] || fail "после --kernel-repeats нужно указать число"
-            kernel_repeats="$2"
+        --mode)
+            [[ $# -ge 2 ]] || fail "после --mode нужно указать cold или steady"
+            kernel_mode="$2"
             shift 2
             ;;
         --output)
@@ -91,8 +89,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$runs" =~ ^[1-9][0-9]*$ ]] || fail "--runs должен быть положительным числом"
-[[ "$kernel_repeats" =~ ^[1-9][0-9]*$ ]] || \
-    fail "--kernel-repeats должен быть положительным числом"
+[[ "$kernel_mode" == "cold" || "$kernel_mode" == "steady" ]] || \
+    fail "--mode должен быть cold или steady"
 [[ -x "$cuprof" ]] || fail "не найден $cuprof; сначала соберите проект"
 command -v python3 >/dev/null 2>&1 || fail "не найден python3"
 [[ -f "$wall_timer" ]] || fail "не найден $wall_timer"
@@ -149,7 +147,7 @@ finish_experiment() {
         printf 'elapsed_seconds\t%s\n' "$elapsed_seconds"
         printf 'elapsed_minutes\t%s\n' "$elapsed_minutes"
         printf 'external_runs\t%s\n' "$runs"
-        printf 'kernel_repeats\t%s\n' "$kernel_repeats"
+        printf 'kernel_mode\t%s\n' "$kernel_mode"
         printf 'wall_clock\t%s\n' 'python time.monotonic_ns'
         printf 'period_exponents\t%s\n' "${periods[*]}"
         printf 'activity_buffers_kb\t%s\n' "${buffers[*]}"
@@ -242,15 +240,17 @@ shuf "$jobs_file" > "${temp_dir}/jobs_shuffled.tsv"
 job_count="$(wc -l < "${temp_dir}/jobs_shuffled.tsv")"
 
 printf '%s\n' \
-    $'kernel\tinput\tsize\trows\tcolumns\tkernel_repeats\tmode\tperiod_exp\tperiod_cycles\tbuffer_kb\trun\ttotal_ms\taverage_ms\twall_seconds\tpc_records\ttotal_samples\tdropped_samples\tdropped_percent\tunmatched_records\tfolded_rows' \
+    $'kernel\tinput\tsize\trows\tcolumns\tmode\tperiod_exp\tperiod_cycles\tbuffer_kb\trun\tkernel_ms\twall_seconds\tpc_records\ttotal_samples\tdropped_samples\tdropped_percent\tunmatched_records\tfolded_rows\tactivity_buffers_completed\tactivity_buffer_utilization_percent\tactivity_records_dropped' \
     > "$runs_file"
 
+job=0
 while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
+    job=$((job + 1))
     binary="${build_dir}/benchmarks/kernelOverhead/${name}Overhead"
     stderr_file="${temp_dir}/run.stderr"
     stdout_file="${temp_dir}/run.stdout"
     time_file="${temp_dir}/run.time"
-    benchmark_args=(--repeats "$kernel_repeats")
+    benchmark_args=(--mode "$kernel_mode")
 
     case "$name" in
         matrixMul|vectorAdd|gelu)
@@ -260,6 +260,13 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
             benchmark_args+=(--rows "$rows" --columns "$columns")
             ;;
     esac
+
+    printf '[%d/%d] %s %s %s' "$job" "$job_count" \
+        "$name" "$input" "$mode" >&2
+    if [[ "$mode" == "profiled" ]]; then
+        printf ' exp%s buffer=%sKB' "$period" "$buffer" >&2
+    fi
+    printf ' run=%s\n' "$run" >&2
 
     if [[ "$mode" == "baseline" ]]; then
         python3 "$wall_timer" "$time_file" \
@@ -273,6 +280,9 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
         dropped_percent="-"
         unmatched_records="-"
         folded_rows="-"
+        activity_buffers_completed="-"
+        activity_buffer_utilization="-"
+        activity_records_dropped="-"
     else
         python3 "$wall_timer" "$time_file" \
             "$cuprof" \
@@ -290,6 +300,9 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
         dropped_percent="$(sed -n 's/^PC Sampling dropped samples: .* (\([0-9.]*\)%).*/\1/p' "$stderr_file")"
         unmatched_records="$(sed -n 's/^PC Sampling unmatched records: //p' "$stderr_file")"
         folded_rows="$(wc -l < "$stdout_file")"
+        activity_buffers_completed="$(sed -n 's/^CUPTI activity buffers completed: //p' "$stderr_file")"
+        activity_buffer_utilization="$(sed -n 's/^CUPTI activity buffer utilization: \([0-9.]*\)%.*/\1/p' "$stderr_file")"
+        activity_records_dropped="$(sed -n 's/^CUPTI activity records dropped: //p' "$stderr_file")"
 
         if [[ "$run" -eq 1 ]]; then
             profile_dir="${profiles_dir}/${name}/${input}/exp${period}_buffer${buffer}"
@@ -299,61 +312,65 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
         fi
     fi
 
-    total_ms="$(sed -n 's/.*total_ms=\([^ ]*\).*/\1/p' "$stderr_file")"
-    average_ms="$(sed -n 's/.*average_ms=\([^ ]*\).*/\1/p' "$stderr_file")"
+    kernel_ms="$(sed -n 's/.*kernel_ms=\([^ ]*\).*/\1/p' "$stderr_file")"
     wall_seconds="$(< "$time_file")"
 
-    [[ -n "$total_ms" && -n "$average_ms" ]] || \
+    [[ -n "$kernel_ms" ]] || \
         fail "не удалось прочитать время kernel для $name $input"
 
     if [[ "$mode" == "profiled" ]]; then
         [[ -n "$period_cycles" && -n "$pc_records" && \
            -n "$total_samples" && -n "$dropped_samples" && \
-           -n "$dropped_percent" && -n "$unmatched_records" ]] || \
+           -n "$dropped_percent" && -n "$unmatched_records" && \
+           -n "$activity_buffers_completed" && \
+           -n "$activity_buffer_utilization" && \
+           -n "$activity_records_dropped" ]] || \
             fail "не удалось прочитать статистику profiler для $name $input"
     fi
 
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$name" "$input" "$size" "$rows" "$columns" "$kernel_repeats" \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$name" "$input" "$size" "$rows" "$columns" \
         "$mode" "$period" "$period_cycles" "$buffer" "$run" \
-        "$total_ms" "$average_ms" "$wall_seconds" "$pc_records" \
+        "$kernel_ms" "$wall_seconds" "$pc_records" \
         "$total_samples" "$dropped_samples" "$dropped_percent" \
-        "$unmatched_records" "$folded_rows" >> "$runs_file"
+        "$unmatched_records" "$folded_rows" \
+        "$activity_buffers_completed" "$activity_buffer_utilization" \
+        "$activity_records_dropped" >> "$runs_file"
     completed_jobs=$((completed_jobs + 1))
 done < "${temp_dir}/jobs_shuffled.tsv"
 
 printf '%s\n' \
-    $'kernel\tinput\tsize\trows\tcolumns\tkernel_repeats\tperiod_exp\tperiod_cycles\tbuffer_kb\tbaseline_kernel_ms\tprofiled_kernel_ms\tkernel_overhead_percent\tbaseline_wall_seconds\tprofiled_wall_seconds\tapplication_overhead_percent\tpc_records\tdropped_percent\tunmatched_records' \
+    $'kernel\tinput\tsize\trows\tcolumns\tperiod_exp\tperiod_cycles\tbuffer_kb\tbaseline_kernel_ms\tprofiled_kernel_ms\tkernel_overhead_percent\tbaseline_wall_seconds\tprofiled_wall_seconds\tapplication_overhead_percent\tpc_records\tdropped_percent\tunmatched_records' \
     > "$summary_file"
 
 while IFS=$'\t' read -r name input size rows columns; do
     baseline_kernel="$(awk -F '\t' -v name="$name" -v input="$input" \
-        '$1 == name && $2 == input && $7 == "baseline" { print $13 }' \
+        '$1 == name && $2 == input && $6 == "baseline" { print $11 }' \
         "$runs_file" | median)"
     baseline_wall="$(awk -F '\t' -v name="$name" -v input="$input" \
-        '$1 == name && $2 == input && $7 == "baseline" { print $14 }' \
+        '$1 == name && $2 == input && $6 == "baseline" { print $12 }' \
         "$runs_file" | median)"
 
     for period in "${periods[@]}"; do
         for buffer in "${buffers[@]}"; do
-            filter='$1 == name && $2 == input && $7 == "profiled" && $8 == period && $10 == buffer'
+            filter='$1 == name && $2 == input && $6 == "profiled" && $7 == period && $9 == buffer'
             profiled_kernel="$(awk -F '\t' -v name="$name" -v input="$input" \
-                -v period="$period" -v buffer="$buffer" "$filter { print \$13 }" \
+                -v period="$period" -v buffer="$buffer" "$filter { print \$11 }" \
                 "$runs_file" | median)"
             profiled_wall="$(awk -F '\t' -v name="$name" -v input="$input" \
-                -v period="$period" -v buffer="$buffer" "$filter { print \$14 }" \
+                -v period="$period" -v buffer="$buffer" "$filter { print \$12 }" \
                 "$runs_file" | median)"
             cycles="$(awk -F '\t' -v name="$name" -v input="$input" \
-                -v period="$period" -v buffer="$buffer" "$filter { print \$9 }" \
+                -v period="$period" -v buffer="$buffer" "$filter { print \$8 }" \
                 "$runs_file" | median)"
             pc_records="$(awk -F '\t' -v name="$name" -v input="$input" \
-                -v period="$period" -v buffer="$buffer" "$filter { print \$15 }" \
+                -v period="$period" -v buffer="$buffer" "$filter { print \$13 }" \
                 "$runs_file" | median)"
             dropped="$(awk -F '\t' -v name="$name" -v input="$input" \
-                -v period="$period" -v buffer="$buffer" "$filter { print \$18 }" \
+                -v period="$period" -v buffer="$buffer" "$filter { print \$16 }" \
                 "$runs_file" | median)"
             unmatched="$(awk -F '\t' -v name="$name" -v input="$input" \
-                -v period="$period" -v buffer="$buffer" "$filter { print \$19 }" \
+                -v period="$period" -v buffer="$buffer" "$filter { print \$17 }" \
                 "$runs_file" | median)"
 
             kernel_overhead="$(awk -v base="$baseline_kernel" -v prof="$profiled_kernel" \
@@ -361,8 +378,8 @@ while IFS=$'\t' read -r name input size rows columns; do
             application_overhead="$(awk -v base="$baseline_wall" -v prof="$profiled_wall" \
                 'BEGIN { printf "%.2f", (prof / base - 1) * 100 }')"
 
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-                "$name" "$input" "$size" "$rows" "$columns" "$kernel_repeats" \
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+                "$name" "$input" "$size" "$rows" "$columns" \
                 "$period" "$cycles" "$buffer" "$baseline_kernel" \
                 "$profiled_kernel" "$kernel_overhead" "$baseline_wall" \
                 "$profiled_wall" "$application_overhead" "$pc_records" \

@@ -22,11 +22,22 @@ cmake --build build \
 ./benchmarks/run_kernel_overhead.sh --runs 10
 ```
 
-Количество запусков кернела внутри одного измерения:
+В benchmark есть два режима:
 
 ```bash
-./benchmarks/run_kernel_overhead.sh --runs 10 --kernel-repeats 20
+./benchmarks/run_kernel_overhead.sh --mode cold --runs 5
+./benchmarks/run_kernel_overhead.sh --mode steady --runs 5
 ```
+
+- `cold` — ровно один целевой kernel launch; измерение включает задержку первого
+  включения PC Sampling;
+- `steady` — перед единственным измеряемым целевым кернелом запускается отдельный
+  пустой `ProfilerWarmupKernel`, чтобы настройка PC Sampling не попала в
+  `kernel_ms`.
+
+Внутренних циклов нет. `--runs` задаёт число независимых запусков всего процесса
+benchmark вместе с профилировщиком. По умолчанию общий скрипт использует
+`steady`.
 
 Периоды, размеры activity-буфера и входные данные задаются в начале
 `run_kernel_overhead.sh`. Порядок запусков автоматически перемешивается.
@@ -56,7 +67,7 @@ Baseline для MatrixMul размера 2048:
 ```bash
 python3 scripts/measure_wall_time.py /tmp/baseline.time \
   ./build/benchmarks/kernelOverhead/matrixMulOverhead \
-  --size 2048 --repeats 10 \
+  --size 2048 --mode steady \
   >/tmp/baseline.stdout 2>/tmp/baseline.stderr
 ```
 
@@ -69,7 +80,7 @@ python3 scripts/measure_wall_time.py /tmp/profile.time \
   --sampling-period-exp 10 \
   --activity-buffer-kb 1024 \
   ./build/benchmarks/kernelOverhead/matrixMulOverhead \
-  --size 2048 --repeats 10 \
+  --size 2048 --mode steady \
   >/tmp/profile.folded 2>/tmp/profile.stderr
 ```
 
@@ -128,6 +139,9 @@ python3 scripts/analyze_kernel_overhead.py \
 - Нулевое число PC records при положительном CUDA Event time означает, что
   кернел выполнился, но редкое семплирование не успело его захватить.
 - Выполнение кернела подтверждается кодом возврата `0`, положительным
-  `average_ms` и встроенной проверкой результата benchmark.
+  `kernel_ms` и встроенной проверкой результата benchmark.
 - Размер буфера или период можно считать лучше другого только при повторяемом
   результате и сопоставимом качестве профиля.
+- `activity_buffer_comparison.svg` для опорного периода и крупнейшего входа
+  показывает число завершённых буферов, их заполнение и максимум потерянных
+  Activity records. По оси X указаны реальные размеры буферов.

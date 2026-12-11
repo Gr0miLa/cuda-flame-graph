@@ -25,6 +25,10 @@ public:
     uint64_t pc_sampling_dropped_samples() const noexcept;
     uint64_t pc_sampling_period_cycles() const noexcept;
     uint64_t pc_sampling_record_info_count() const noexcept;
+    uint64_t activity_buffers_completed() const noexcept;
+    uint64_t activity_buffer_capacity_bytes() const noexcept;
+    uint64_t activity_buffer_valid_bytes() const noexcept;
+    uint64_t activity_records_dropped() const noexcept;
 
 private:
     void setup_pc_sampling();
@@ -54,6 +58,10 @@ private:
     std::vector<GpuSample> gpu_samples_;
     std::mutex gpu_samples_mutex_;
     PCSamplingData pc_sampling_data_;
+    std::atomic<uint64_t> activity_buffers_completed_{0};
+    std::atomic<uint64_t> activity_buffer_capacity_bytes_{0};
+    std::atomic<uint64_t> activity_buffer_valid_bytes_{0};
+    std::atomic<uint64_t> activity_records_dropped_{0};
 };
 
 #endif  // GPU_PROFILER_HPP
