@@ -28,7 +28,7 @@ enum FrameFlags : uint32_t {
 
     FLAG_CUDA         = FLAG_CUDA_API,
     FLAG_CUDA_ALL     = FLAG_CUDA_API | FLAG_CUDA_DRIVER | FLAG_CUDA_RUNTIME,
-    FLAG_DEFAULT      = FLAG_APP | FLAG_CUDA_API
+    FLAG_DEFAULT      = FLAG_APP | FLAG_CUDA_API | FLAG_SYSTEM
 };
 
 struct CachedFrame {
@@ -38,7 +38,7 @@ struct CachedFrame {
 
 class StackResolver {
 public:
-    void configure(uint32_t filter_mask, bool debug);
+    void configure(uint32_t filter_mask);
 
     std::string resolve(void* const* callstack, int frames,
                         const std::string& kernel_name = "");
@@ -48,7 +48,6 @@ private:
     FrameCategory get_frame_category(const std::string& name) const;
 
     uint32_t filter_mask_ = FLAG_DEFAULT;
-    bool debug_ = false;
     std::unordered_map<void*, CachedFrame> symbol_cache_;
 };
 

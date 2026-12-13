@@ -83,20 +83,19 @@ void CudaProfiler::init() {
         }
     }
 
+    const char* profile = std::getenv("PTI_PROFILE");
+    config.filter_profile = profile ? profile : "";
     uint32_t mask = FLAG_DEFAULT;
-    if (const char* profile = std::getenv("PTI_PROFILE")) {
-        std::string prof(profile);
-        if (prof == "minimal") {
-            mask = FLAG_APP | FLAG_CUDA_API;
-        } else if (prof == "standard") {
-            mask = FLAG_APP | FLAG_CUDA_API | FLAG_SYSTEM;
-        } else if (prof == "full") {
-            mask = FLAG_APP | FLAG_CUDA_ALL | FLAG_SYSTEM | FLAG_UNKNOWN;
-        } else if (prof == "debug") {
-            mask = 0xFFFFFFFF;
-        }
+    if (config.filter_profile == "minimal") {
+        mask = FLAG_APP | FLAG_CUDA_API;
+    } else if (config.filter_profile == "full") {
+        mask = FLAG_APP | FLAG_CUDA_ALL | FLAG_SYSTEM | FLAG_UNKNOWN;
+    } else if (config.filter_profile == "debug") {
+        mask = 0xFFFFFFFF;
+    } else {
+        config.filter_profile = "standard";
     }
-    config.filter_mask = mask;
+    stack_resolver.configure(mask);
 
     if (const char* stall_mode_env = std::getenv("PTI_STALL_MODE")) {
         config.stall_mode = (std::string(stall_mode_env) == "1");
@@ -151,8 +150,6 @@ void CudaProfiler::init() {
             );
         }
     }
-
-    stack_resolver.configure(config.filter_mask, config.debug);
 
     if (!config.stall_mode) {
         cpu_profiler.start(config.frequency);
@@ -345,7 +342,7 @@ void CudaProfiler::finalize(FILE* output) {
             gpu_profiler->callback_kernel_names_truncated());
     fprintf(stderr, "Kernel activity names truncated: %lu\n",
             gpu_profiler->activity_kernel_names_truncated());
-    fprintf(stderr, "Filter profile: standard (APP + CUDA_API + SYSTEM)\n");
+    fprintf(stderr, "Filter profile: %s\n", config.filter_profile.c_str());
     fprintf(stderr, "===========================\n\n");
     
     if (output != nullptr) {

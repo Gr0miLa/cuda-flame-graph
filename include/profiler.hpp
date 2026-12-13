@@ -25,7 +25,7 @@ constexpr size_t MAX_KERNEL_NAME_LENGTH = 1024;
 
 struct ProfilerConfig {
     uint32_t frequency = 99;
-    uint32_t filter_mask = FLAG_DEFAULT;
+    std::string filter_profile;
     bool stall_mode = false;
     bool show_all_stalls = false;
     bool debug = false;

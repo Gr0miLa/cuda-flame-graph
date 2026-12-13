@@ -69,9 +69,8 @@ constexpr CategoryRule kCategoryRules[] = {
 
 }  // namespace
 
-void StackResolver::configure(uint32_t filter_mask, bool debug) {
+void StackResolver::configure(uint32_t filter_mask) {
     filter_mask_ = filter_mask;
-    debug_ = debug;
 }
 
 std::string StackResolver::clean_name(const char* mangled_name) const {
@@ -141,7 +140,6 @@ std::string StackResolver::resolve(void* const* callstack, int frames,
         const CachedFrame& frame = symbol_cache_[addr];
 
         if (!(filter_mask_ & (1 << static_cast<int>(frame.category)))) continue;
-        if (frame.category == FrameCategory::DEBUG && !debug_) continue;
         if (!kernel_name.empty() && kernel_name == frame.name) continue;
 
         if (!frame.name.empty()) full_path += frame.name + ";";
