@@ -5,9 +5,11 @@ set -o pipefail
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 output_prefix=""
+profile_args=()
 sampling_period=""
 sampling_period_exponent=""
 architecture=""
+use_sass=1
 cuprof_path="${project_dir}/build/cuprof"
 flamegraph_path=""
 python_path="${PYTHON_BIN:-python3}"
@@ -15,11 +17,13 @@ python_path="${PYTHON_BIN:-python3}"
 usage() {
     printf '%s\n' \
         "Запуск:" \
-        "  ./cuprof-sass --output ПУТЬ --arch АРХИТЕКТУРА [опции] -- ПРОГРАММА [АРГУМЕНТЫ...]" \
+        "  ./cuprof-sass --output ПУТЬ (--arch АРХИТЕКТУРА | --no-sass) [опции] -- ПРОГРАММА [АРГУМЕНТЫ...]" \
         "" \
         "Опции:" \
         "  --output ПУТЬ            Имя и путь для результатов" \
         "  --arch АРХИТЕКТУРА       Например sm_75" \
+        "  --no-sass                Пропустить дизассемблирование, для SVG использовать CPU-профиль" \
+        "  -p, --profile ПРОФИЛЬ    minimal, standard, full или debug (по умолчанию выбор cuprof)" \
         "  --sampling-period ПЕРИОД min, low, mid, high или max" \
         "  --sampling-period-exp N  Точный период 2^N циклов, N от 5 до 31 (по умолчанию 12, 4096 циклов)" \
         "  --cuprof ПУТЬ            Путь к cuprof (по умолчанию build/cuprof)" \
@@ -51,6 +55,15 @@ while [[ $# -gt 0 ]]; do
         --arch)
             require_value "$@"
             architecture="$2"
+            shift 2
+            ;;
+        --no-sass)
+            use_sass=0
+            shift
+            ;;
+        -p|--profile)
+            require_value "$@"
+            profile_args=(--profile "$2")
             shift 2
             ;;
         --sampling-period)
@@ -88,7 +101,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$output_prefix" ]] || fail "не указан --output"
-[[ -n "$architecture" ]] || fail "не указан --arch"
+if (( use_sass )) && [[ -z "$architecture" ]]; then
+    fail "укажите --arch для SASS или --no-sass для запуска без дизассемблирования"
+fi
 [[ $# -gt 0 ]] || fail "после -- нужно указать CUDA-программу"
 
 case "$sampling_period" in
@@ -102,10 +117,13 @@ if [[ -n "$sampling_period_exponent" ]] &&
 fi
 
 target=("$@")
+cpu_script="${project_dir}/scripts/enrich_cpu.py"
 enrich_script="${project_dir}/scripts/enrich_sass.py"
 raw_folded="${output_prefix}.folded"
 application_stdout="${output_prefix}.stdout"
 profiler_stderr="${output_prefix}.stderr"
+cpu_folded="${output_prefix}_cpu.folded"
+cpu_stderr="${output_prefix}_cpu.stderr"
 sass_folded="${output_prefix}_sass.folded"
 sass_stderr="${output_prefix}_sass.stderr"
 svg_output="${output_prefix}.svg"
@@ -114,6 +132,7 @@ svg_output="${output_prefix}.svg"
 [[ -x "$cuprof_path" ]] || fail "cuprof нельзя запустить: $cuprof_path"
 [[ -f "${target[0]}" ]] || fail "не найдена программа: ${target[0]}"
 [[ -x "${target[0]}" ]] || fail "программу нельзя запустить: ${target[0]}"
+[[ -f "$cpu_script" ]] || fail "не найден enrich_cpu.py: $cpu_script"
 [[ -f "$enrich_script" ]] || fail "не найден enrich_sass.py: $enrich_script"
 command -v "$python_path" >/dev/null 2>&1 || fail "не найден Python: $python_path"
 if [[ -n "$flamegraph_path" ]]; then
@@ -126,7 +145,7 @@ mkdir -p "$output_dir" || fail "не удалось создать папку: $
 
 # Эти файлы относятся к raw-профилю. Старые версии нельзя оставлять рядом с
 # новым запуском: при ошибке SASS или FlameGraph их можно принять за свежие.
-rm -f -- "$sass_folded" "$sass_stderr" "$svg_output" || \
+rm -f -- "$cpu_folded" "$cpu_stderr" "$sass_folded" "$sass_stderr" "$svg_output" || \
     fail "не удалось удалить старые результаты"
 
 new_folded="$(mktemp "${raw_folded}.XXXXXX")" || fail "не удалось создать временный профиль"
@@ -134,6 +153,7 @@ trap 'rm -f -- "$new_folded"' EXIT
 collection_command=(
     "$cuprof_path"
     --stall-mode
+    "${profile_args[@]}"
     --folded-output "$new_folded"
 )
 if [[ -n "$sampling_period_exponent" ]]; then
@@ -150,21 +170,36 @@ fi
 
 mv -fT -- "$new_folded" "$raw_folded" || fail "не удалось сохранить $raw_folded"
 
-sass_command=(
-    "$python_path" "$enrich_script"
+cpu_command=(
+    "$python_path" "$cpu_script"
     --input "$raw_folded"
     --binary "${target[0]}"
-    --arch "$architecture"
-    --output "$sass_folded"
+    --output "$cpu_folded"
 )
-if ! "${sass_command[@]}" >/dev/null 2>"$sass_stderr"; then
-    fail "не удалось добавить SASS. Raw-файл сохранён: $raw_folded"
+if ! "${cpu_command[@]}" >/dev/null 2>"$cpu_stderr"; then
+    fail "не удалось восстановить CPU-имена. Raw-файл сохранён: $raw_folded. Подробности: $cpu_stderr"
 fi
-[[ -s "$sass_folded" ]] || fail "получился пустой SASS-файл: $sass_folded"
-[[ -s "$sass_stderr" ]] || fail "нет статистики SASS: $sass_stderr"
+[[ -s "$cpu_folded" ]] || fail "получился пустой CPU-файл: $cpu_folded"
+
+graph_input="$cpu_folded"
+if (( use_sass )); then
+    sass_command=(
+        "$python_path" "$enrich_script"
+        --input "$cpu_folded"
+        --binary "${target[0]}"
+        --arch "$architecture"
+        --output "$sass_folded"
+    )
+    if ! "${sass_command[@]}" >/dev/null 2>"$sass_stderr"; then
+        fail "не удалось добавить SASS. CPU-профиль сохранён: $cpu_folded. Подробности: $sass_stderr"
+    fi
+    [[ -s "$sass_folded" ]] || fail "получился пустой SASS-файл: $sass_folded"
+    [[ -s "$sass_stderr" ]] || fail "нет статистики SASS: $sass_stderr"
+    graph_input="$sass_folded"
+fi
 
 if [[ -n "$flamegraph_path" ]]; then
-    flamegraph_command=("$flamegraph_path" --hash "$sass_folded")
+    flamegraph_command=("$flamegraph_path" --hash "$graph_input")
     if ! "${flamegraph_command[@]}" >"$svg_output"; then
         fail "не удалось сделать SVG. Folded-файлы сохранены"
     fi
@@ -175,7 +210,10 @@ printf '%s\n' \
     "Готово:" \
     "  stdout: $application_stdout" \
     "  raw:    $raw_folded" \
-    "  SASS:   $sass_folded"
+    "  CPU:    $cpu_folded"
+if (( use_sass )); then
+    printf '  SASS:   %s\n' "$sass_folded"
+fi
 if [[ -n "$flamegraph_path" ]]; then
     printf '  SVG:  %s\n' "$svg_output"
 fi
