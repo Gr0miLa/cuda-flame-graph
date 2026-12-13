@@ -5,7 +5,7 @@ set -o pipefail
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 output_prefix=""
-sampling_period="low"
+sampling_period=""
 sampling_period_exponent=""
 architecture=""
 cuprof_path="${project_dir}/build/cuprof"
@@ -20,8 +20,8 @@ usage() {
         "Опции:" \
         "  --output ПУТЬ            Имя и путь для результатов" \
         "  --arch АРХИТЕКТУРА       Например sm_75" \
-        "  --sampling-period ПЕРИОД min, low, mid, high или max (по умолчанию low)" \
-        "  --sampling-period-exp N  Точный период 2^N циклов, N от 5 до 31" \
+        "  --sampling-period ПЕРИОД min, low, mid, high или max" \
+        "  --sampling-period-exp N  Точный период 2^N циклов, N от 5 до 31 (по умолчанию 12, 4096 циклов)" \
         "  --cuprof ПУТЬ            Путь к cuprof (по умолчанию build/cuprof)" \
         "  --flamegraph ПУТЬ        Путь к flamegraph.pl, если нужен SVG" \
         "  -h, --help               Показать эту справку" \
@@ -38,7 +38,7 @@ fail() {
 }
 
 require_value() {
-    [[ $# -ge 2 ]] || fail "после $1 нужно указать значение"
+    [[ $# -ge 2 && -n "$2" ]] || fail "после $1 нужно указать значение"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -92,7 +92,7 @@ done
 [[ $# -gt 0 ]] || fail "после -- нужно указать CUDA-программу"
 
 case "$sampling_period" in
-    min|low|mid|high|max) ;;
+    ""|min|low|mid|high|max) ;;
     *) fail "период должен быть min, low, mid, high или max" ;;
 esac
 if [[ -n "$sampling_period_exponent" ]] &&
@@ -138,7 +138,7 @@ collection_command=(
 )
 if [[ -n "$sampling_period_exponent" ]]; then
     collection_command+=(--sampling-period-exp "$sampling_period_exponent")
-else
+elif [[ -n "$sampling_period" ]]; then
     collection_command+=(--sampling-period "$sampling_period")
 fi
 collection_command+=("${target[@]}")

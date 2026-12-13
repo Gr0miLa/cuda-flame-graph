@@ -30,7 +30,7 @@ struct ProfilerConfig {
     bool show_all_stalls = false;
     bool debug = false;
     CUpti_ActivityPCSamplingPeriod sampling_period = CUPTI_ACTIVITY_PC_SAMPLING_PERIOD_LOW;
-    uint32_t sampling_period_exponent = 0;
+    uint32_t sampling_period_exponent = 12;
     size_t activity_buffer_size = 1024 * 1024;
 };
 

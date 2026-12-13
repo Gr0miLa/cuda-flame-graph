@@ -110,6 +110,7 @@ void CudaProfiler::init() {
     
     if (const char* period_env = std::getenv("PTI_SAMPLING_PERIOD")) {
         std::string period(period_env);
+        config.sampling_period_exponent = 0;
         if (period == "min") {
             config.sampling_period = CUPTI_ACTIVITY_PC_SAMPLING_PERIOD_MIN;
         } else if (period == "low") {
@@ -120,6 +121,8 @@ void CudaProfiler::init() {
             config.sampling_period = CUPTI_ACTIVITY_PC_SAMPLING_PERIOD_HIGH;
         } else if (period == "max") {
             config.sampling_period = CUPTI_ACTIVITY_PC_SAMPLING_PERIOD_MAX;
+        } else {
+            config.sampling_period_exponent = ProfilerConfig{}.sampling_period_exponent;
         }
     }
 
@@ -295,11 +298,12 @@ void CudaProfiler::finalize(FILE* output) {
     if (gpu_profiler->pc_sampling_enabled()) {
         fprintf(stderr, "PC Sampling records: %zu\n",
                 gpu_profiler->pc_sampling_records().size());
-        fprintf(stderr, "PC Sampling period: %d\n",
-                static_cast<int>(gpu_profiler->sampling_period()));
         if (config.sampling_period_exponent != 0) {
             fprintf(stderr, "PC Sampling period exponent: %u\n",
                     config.sampling_period_exponent);
+        } else {
+            fprintf(stderr, "PC Sampling period: %d\n",
+                    static_cast<int>(gpu_profiler->sampling_period()));
         }
         fprintf(stderr, "PC Sampling unmatched records: %lu\n", unmatched_pc_records);
 

@@ -52,9 +52,9 @@ extern "C" {
         printf("  -f, --freq <value>        Set sampling frequency in Hz (default: 99)\n");
         printf("  -p, --profile <name>      Set filtering profile (default: standard)\n");
         printf("  --stall-mode              Enable PC Sampling stall profiling (default: execution time)\n");
-        printf("  --sampling-period <name>  Set PC Sampling period (default: low)\n");
+        printf("  --sampling-period <name>  Select PC Sampling preset\n");
         printf("                            Options: min, low, mid, high, max\n");
-        printf("  --sampling-period-exp <n> Set period to 2^n GPU cycles (n: 5..31)\n");
+        printf("  --sampling-period-exp <n> Set period to 2^n GPU cycles (n: 5..31, default: n=12, 4096 cycles)\n");
         printf("  --activity-buffer-kb <n>  Set CUPTI activity buffer size in KB (default: 1024)\n");
         printf("  --folded-output <path>    Write folded profile to a file\n");
         printf("  --show-all-stalls         Show all stall reasons including STALL_NONE\n");
@@ -66,7 +66,7 @@ extern "C" {
         printf("  debug    - Everything including profiler overhead\n");
         printf("\nExamples:\n");
         printf("  ./cuprof -f 999 -p standard ./my_cuda_app\n");
-        printf("  ./cuprof --stall-mode --sampling-period low ./my_cuda_app\n");
+        printf("  ./cuprof --stall-mode ./my_cuda_app\n");
     }
 
     int ParseArgs(int argc, char* argv[]) {
