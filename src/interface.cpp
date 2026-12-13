@@ -12,6 +12,8 @@ extern "C" {
 
     __attribute__((destructor))
     void finalize_trace() {
+        if (!CudaProfiler::instance().is_initialized()) return;
+
         FILE* output = stdout;
         const char* output_path = std::getenv("PTI_FOLDED_OUTPUT");
 
@@ -163,16 +165,6 @@ extern "C" {
                 }
             } else if (strcmp(arg, "--folded-output") == 0) {
                 if (i + 1 < argc && argv[i + 1][0] != '\0') {
-                    FILE* output = std::fopen(argv[i + 1], "w");
-                    if (output == nullptr) {
-                        std::fprintf(
-                            stderr,
-                            "Error: Cannot open folded output file '%s'.\n",
-                            argv[i + 1]
-                        );
-                        exit(1);
-                    }
-                    std::fclose(output);
                     setenv("PTI_FOLDED_OUTPUT", argv[i + 1], 1);
                     i += 2;
                 } else {

@@ -129,10 +129,12 @@ mkdir -p "$output_dir" || fail "не удалось создать папку: $
 rm -f -- "$sass_folded" "$sass_stderr" "$svg_output" || \
     fail "не удалось удалить старые результаты"
 
+new_folded="$(mktemp "${raw_folded}.XXXXXX")" || fail "не удалось создать временный профиль"
+trap 'rm -f -- "$new_folded"' EXIT
 collection_command=(
     "$cuprof_path"
     --stall-mode
-    --folded-output "$raw_folded"
+    --folded-output "$new_folded"
 )
 if [[ -n "$sampling_period_exponent" ]]; then
     collection_command+=(--sampling-period-exp "$sampling_period_exponent")
@@ -143,8 +145,10 @@ collection_command+=("${target[@]}")
 if ! "${collection_command[@]}" >"$application_stdout" 2>"$profiler_stderr"; then
     fail "не удалось снять профиль. Подробности: $profiler_stderr"
 fi
-[[ -s "$raw_folded" ]] || fail "получился пустой raw-файл: $raw_folded"
+[[ -s "$new_folded" ]] || fail "получился пустой raw-файл: $raw_folded"
 [[ -s "$profiler_stderr" ]] || fail "нет статистики профайлера: $profiler_stderr"
+
+mv -fT -- "$new_folded" "$raw_folded" || fail "не удалось сохранить $raw_folded"
 
 sass_command=(
     "$python_path" "$enrich_script"

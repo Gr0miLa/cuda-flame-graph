@@ -98,6 +98,7 @@ public:
     void set_frequency(int freq);
 
     void init();
+    bool is_initialized() const noexcept { return initialized_; }
     void finalize(FILE* output);
 
 };

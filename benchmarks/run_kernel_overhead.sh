@@ -255,6 +255,7 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
     binary="${build_dir}/benchmarks/kernelOverhead/${name}Overhead"
     stderr_file="${temp_dir}/run.stderr"
     stdout_file="${temp_dir}/run.stdout"
+    folded_file="${temp_dir}/${job}.folded"
     time_file="${temp_dir}/run.time"
     benchmark_args=(--mode "$kernel_mode")
 
@@ -296,6 +297,7 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
         python3 "$wall_timer" "$time_file" \
             "$cuprof" \
                 --stall-mode \
+                --folded-output "$folded_file" \
                 --sampling-period-exp "$period" \
                 --activity-buffer-kb "$buffer" \
                 "$binary" "${benchmark_args[@]}" \
@@ -308,7 +310,8 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
         dropped_samples="$(sed -n 's/^PC Sampling dropped samples: \([0-9]*\).*/\1/p' "$stderr_file")"
         dropped_percent="$(sed -n 's/^PC Sampling dropped samples: .* (\([0-9.]*\)%).*/\1/p' "$stderr_file")"
         unmatched_records="$(sed -n 's/^PC Sampling unmatched records: //p' "$stderr_file")"
-        folded_rows="$(wc -l < "$stdout_file")"
+        [[ -s "$folded_file" ]] || fail "$name $input: отсутствует или пуст folded-профиль"
+        folded_rows="$(wc -l < "$folded_file")"
         activity_buffers_completed="$(sed -n 's/^CUPTI activity buffers completed: //p' "$stderr_file")"
         activity_buffer_utilization="$(sed -n 's/^CUPTI activity buffer utilization: \([0-9.]*\)%.*/\1/p' "$stderr_file")"
         activity_records_dropped="$(sed -n 's/^CUPTI activity records dropped: //p' "$stderr_file")"
@@ -316,7 +319,7 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
         if [[ "$run" -eq 1 ]]; then
             profile_dir="${profiles_dir}/${name}/${input}/exp${period}_buffer${buffer}"
             mkdir -p "$profile_dir"
-            cp "$stdout_file" "${profile_dir}/profile.folded"
+            cp "$folded_file" "${profile_dir}/profile.folded"
             cp "$stderr_file" "${profile_dir}/profile.stderr"
         fi
     fi
