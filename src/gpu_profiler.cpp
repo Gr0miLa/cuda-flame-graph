@@ -5,6 +5,24 @@
 #include <cstring>
 #include <execinfo.h>
 
+namespace {
+
+template <size_t Size>
+bool copy_name(char (&destination)[Size], const char* source) {
+    if (!source) {
+        destination[0] = '\0';
+        return false;
+    }
+
+    const size_t source_length = std::strlen(source);
+    const size_t copy_length = source_length < Size ? source_length : Size - 1;
+    std::memcpy(destination, source, copy_length);
+    destination[copy_length] = '\0';
+    return source_length >= Size;
+}
+
+}  // namespace
+
 GpuProfiler* GpuProfiler::active_instance_ = nullptr;
 
 GpuProfiler::~GpuProfiler() {
@@ -150,6 +168,14 @@ uint64_t GpuProfiler::activity_records_dropped() const noexcept {
     return activity_records_dropped_.load(std::memory_order_relaxed);
 }
 
+uint64_t GpuProfiler::callback_kernel_names_truncated() const noexcept {
+    return callback_kernel_names_truncated_.load(std::memory_order_relaxed);
+}
+
+uint64_t GpuProfiler::activity_kernel_names_truncated() const noexcept {
+    return activity_kernel_names_truncated_.load(std::memory_order_relaxed);
+}
+
 void GpuProfiler::setup_pc_sampling() {
     CUcontext context = nullptr;
     cuCtxGetCurrent(&context);
@@ -265,8 +291,10 @@ void CUPTIAPI GpuProfiler::runtime_callback(
 
     GpuSample sample;
     sample.depth = backtrace(sample.frames, MAX_STACK_DEPTH);
-    strncpy(sample.kernel_name, function_name, 127);
-    sample.kernel_name[127] = '\0';
+    if (copy_name(sample.kernel_name, function_name)) {
+        profiler->callback_kernel_names_truncated_.fetch_add(
+            1, std::memory_order_relaxed);
+    }
     sample.correlationId = callback_info->correlationId;
     profiler->add_gpu_sample(sample);
 }
@@ -296,8 +324,10 @@ void CUPTIAPI GpuProfiler::complete_activity_buffer(
                 KernelRecord record;
                 record.correlationId = kernel->correlationId;
                 record.duration = static_cast<uint64_t>(kernel->end - kernel->start);
-                strncpy(record.name, kernel->name, 127);
-                record.name[127] = '\0';
+                if (copy_name(record.name, kernel->name)) {
+                    profiler->activity_kernel_names_truncated_.fetch_add(
+                        1, std::memory_order_relaxed);
+                }
                 profiler->add_kernel_activity(record);
                 break;
             }

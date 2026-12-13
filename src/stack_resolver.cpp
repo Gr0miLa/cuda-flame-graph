@@ -12,6 +12,26 @@ struct CategoryRule {
     FrameCategory category;
 };
 
+std::string remove_function_parameters(const std::string& name) {
+    const size_t closing_parenthesis = name.rfind(')');
+    if (closing_parenthesis == std::string::npos) return name;
+
+    size_t depth = 0;
+    for (size_t position = closing_parenthesis + 1; position > 0; --position) {
+        const char current = name[position - 1];
+        if (current == ')') {
+            ++depth;
+        } else if (current == '(') {
+            --depth;
+            if (depth == 0) {
+                return name.substr(0, position - 1);
+            }
+        }
+    }
+
+    return name;
+}
+
 constexpr CategoryRule kCategoryRules[] = {
     {"posix_signal_handler",    FrameCategory::DEBUG},
     {"get_stack_callback",      FrameCategory::DEBUG},
@@ -62,10 +82,7 @@ std::string StackResolver::clean_name(const char* mangled_name) const {
     std::string name = (status == 0) ? demangled : mangled_name;
     if (status == 0) free(demangled);
 
-    const size_t paren = name.find('(');
-    if (paren != std::string::npos) name = name.substr(0, paren);
-
-    return name;
+    return remove_function_parameters(name);
 }
 
 FrameCategory StackResolver::get_frame_category(const std::string& name) const {

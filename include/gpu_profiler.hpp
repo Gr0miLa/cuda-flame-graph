@@ -29,6 +29,8 @@ public:
     uint64_t activity_buffer_capacity_bytes() const noexcept;
     uint64_t activity_buffer_valid_bytes() const noexcept;
     uint64_t activity_records_dropped() const noexcept;
+    uint64_t callback_kernel_names_truncated() const noexcept;
+    uint64_t activity_kernel_names_truncated() const noexcept;
 
 private:
     void setup_pc_sampling();
@@ -62,6 +64,8 @@ private:
     std::atomic<uint64_t> activity_buffer_capacity_bytes_{0};
     std::atomic<uint64_t> activity_buffer_valid_bytes_{0};
     std::atomic<uint64_t> activity_records_dropped_{0};
+    std::atomic<uint64_t> callback_kernel_names_truncated_{0};
+    std::atomic<uint64_t> activity_kernel_names_truncated_{0};
 };
 
 #endif  // GPU_PROFILER_HPP

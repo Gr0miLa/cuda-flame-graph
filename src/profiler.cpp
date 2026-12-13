@@ -337,6 +337,10 @@ void CudaProfiler::finalize(FILE* output) {
             activity_utilization);
     fprintf(stderr, "CUPTI activity records dropped: %lu\n",
             gpu_profiler->activity_records_dropped());
+    fprintf(stderr, "Kernel callback names truncated: %lu\n",
+            gpu_profiler->callback_kernel_names_truncated());
+    fprintf(stderr, "Kernel activity names truncated: %lu\n",
+            gpu_profiler->activity_kernel_names_truncated());
     fprintf(stderr, "Filter profile: standard (APP + CUDA_API + SYSTEM)\n");
     fprintf(stderr, "===========================\n\n");
     

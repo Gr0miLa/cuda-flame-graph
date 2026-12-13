@@ -21,6 +21,7 @@
 #include <vector>
 
 const int MAX_STACK_DEPTH = 64;
+constexpr size_t MAX_KERNEL_NAME_LENGTH = 1024;
 
 struct ProfilerConfig {
     uint32_t frequency = 99;
@@ -36,14 +37,14 @@ struct ProfilerConfig {
 struct GpuSample {
     void* frames[MAX_STACK_DEPTH];
     int depth;
-    char kernel_name[128];
+    char kernel_name[MAX_KERNEL_NAME_LENGTH];
     uint32_t correlationId;
 };
 
 struct KernelRecord {
     uint32_t correlationId;
     uint64_t duration;
-    char name[128];
+    char name[MAX_KERNEL_NAME_LENGTH];
 };
 
 struct PCSamplingRecord {
