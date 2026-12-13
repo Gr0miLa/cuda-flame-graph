@@ -33,6 +33,7 @@ __global__ void SoftmaxKernel(const float* input, float* output, int columns) {
     }
 
     float row_max = values[0];
+    __syncthreads();
     float local_sum = 0.0f;
     for (int column = tid; column < columns; column += blockDim.x) {
         local_sum += expf(input[row_offset + column] - row_max);

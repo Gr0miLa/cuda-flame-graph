@@ -24,6 +24,7 @@ __global__ void SoftmaxKernel(const float* input, float* output, int columns) {
     }
 
     float rowMax = values[0];
+    __syncthreads();
     float localSum = 0.0f;
 
     for (int column = tid; column < columns; column += blockDim.x) {
