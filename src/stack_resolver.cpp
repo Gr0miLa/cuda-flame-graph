@@ -4,13 +4,9 @@
 #include <cstdlib>
 #include <cxxabi.h>
 #include <dlfcn.h>
+#include <link.h>
 
 namespace {
-
-struct CategoryRule {
-    const char* substr;
-    FrameCategory category;
-};
 
 std::string remove_function_parameters(const std::string& name) {
     const size_t closing_parenthesis = name.rfind(')');
@@ -32,41 +28,6 @@ std::string remove_function_parameters(const std::string& name) {
     return name;
 }
 
-constexpr CategoryRule kCategoryRules[] = {
-    {"posix_signal_handler",    FrameCategory::DEBUG},
-    {"get_stack_callback",      FrameCategory::DEBUG},
-    {"backtrace",               FrameCategory::DEBUG},
-    {"resolve_stack_to_string", FrameCategory::DEBUG},
-    {"CudaProfiler::",          FrameCategory::INTERNAL},
-    {"GpuProfiler::",           FrameCategory::INTERNAL},
-    {"cupti",                   FrameCategory::INTERNAL},
-    {"CUpti",                   FrameCategory::INTERNAL},
-    {"init_trace",              FrameCategory::INTERNAL},
-    {"finalize_trace",          FrameCategory::INTERNAL},
-
-    {"cudaMemcpy",              FrameCategory::CUDA_API},
-    {"cudaMalloc",              FrameCategory::CUDA_API},
-    {"cudaFree",                FrameCategory::CUDA_API},
-    {"cudaLaunchKernel",        FrameCategory::CUDA_API},
-
-    {"libcuda",                 FrameCategory::CUDA_DRIVER},
-    {"libcudart",               FrameCategory::CUDA_RUNTIME},
-    {"cudart",                  FrameCategory::CUDA_RUNTIME},
-
-    {"cuDriver",                FrameCategory::CUDA_DRIVER},
-    {"cuDevice",                FrameCategory::CUDA_DRIVER},
-    {"nvaci",                   FrameCategory::CUDA_DRIVER},
-
-    {"__libc",                  FrameCategory::SYSTEM},
-    {"pthread",                 FrameCategory::SYSTEM},
-    {"_dl_",                    FrameCategory::SYSTEM},
-    {"_IO_",                    FrameCategory::SYSTEM},
-    {"ioctl",                   FrameCategory::SYSTEM},
-    {"D3DKMT",                  FrameCategory::SYSTEM},
-    {"_start",                  FrameCategory::SYSTEM},
-    {"unknown",                 FrameCategory::UNKNOWN}
-};
-
 }  // namespace
 
 void StackResolver::configure(uint32_t filter_mask) {
@@ -84,14 +45,22 @@ std::string StackResolver::clean_name(const char* mangled_name) const {
     return remove_function_parameters(name);
 }
 
-FrameCategory StackResolver::get_frame_category(const std::string& name) const {
-    if (name.empty()) return FrameCategory::APP;
-
-    for (const auto& rule : kCategoryRules) {
-        if (name.find(rule.substr) != std::string::npos) {
-            return rule.category;
-        }
+FrameCategory StackResolver::get_frame_category(const std::string& name, const std::string& file,
+                                                bool main_executable) const {
+    if (!main_executable) {
+        if (file.rfind("libcupti.so", 0) == 0 || file == "libcupti_prof.so")
+            return FrameCategory::INTERNAL;
+        if (file.rfind("libcudart.so", 0) == 0)
+            return name.rfind("cuda", 0) == 0 ? FrameCategory::CUDA_API : FrameCategory::CUDA_RUNTIME;
+        if (file.rfind("libcuda.so", 0) == 0 || file.rfind("libnvaci.so", 0) == 0)
+            return FrameCategory::CUDA_DRIVER;
+        if (file.rfind("libc.so", 0) == 0 || file.rfind("libpthread.so", 0) == 0 ||
+            file.rfind("ld-linux-", 0) == 0)
+            return FrameCategory::SYSTEM;
     }
+
+    if (name.empty()) return main_executable ? FrameCategory::APP_OFFSET : FrameCategory::UNKNOWN;
+    if (name == "_start") return FrameCategory::SYSTEM;
 
     return FrameCategory::APP;
 }
@@ -105,32 +74,22 @@ std::string StackResolver::resolve(void* const* callstack, int frames,
 
         if (symbol_cache_.find(addr) == symbol_cache_.end()) {
             Dl_info info{};
-            if (dladdr(addr, &info) && info.dli_sname) {
-                std::string name = clean_name(info.dli_sname);
-                symbol_cache_[addr] = {name, get_frame_category(name)};
-            } else if (info.dli_fname) {
-                std::string fname = info.dli_fname;
-                const size_t last_slash = fname.find_last_of('/');
-                if (last_slash != std::string::npos) fname = fname.substr(last_slash + 1);
+            void* extra = nullptr;
+            if (dladdr1(addr, &info, &extra, RTLD_DL_LINKMAP) && info.dli_fname) {
+                const auto* module = static_cast<const link_map*>(extra);
+                const bool main_executable = module && module->l_name[0] == '\0';
+                std::string file = info.dli_fname;
+                file.erase(0, file.find_last_of('/') + 1);
 
-                const uintptr_t offset = reinterpret_cast<uintptr_t>(addr) -
-                                         reinterpret_cast<uintptr_t>(info.dli_fbase);
-                char buffer[128];
-                snprintf(buffer, sizeof(buffer), "%s[+0x%lx]", fname.c_str(), offset);
-
-                FrameCategory category = FrameCategory::UNKNOWN;
-                std::string name = buffer;
-
-                if (name.find("libcuda") != std::string::npos ||
-                    name.find("nvaci") != std::string::npos) {
-                    category = FrameCategory::CUDA_DRIVER;
-                } else if (name.find("cudart") != std::string::npos) {
-                    category = FrameCategory::CUDA_RUNTIME;
-                } else if (name.find("libc.so") != std::string::npos ||
-                           name.find("pthread") != std::string::npos) {
-                    category = FrameCategory::SYSTEM;
+                std::string name = info.dli_sname ? clean_name(info.dli_sname) : "";
+                const auto category = get_frame_category(name, file, main_executable);
+                if (name.empty()) {
+                    const uintptr_t offset = reinterpret_cast<uintptr_t>(addr) -
+                                             reinterpret_cast<uintptr_t>(info.dli_fbase);
+                    char suffix[32];
+                    snprintf(suffix, sizeof(suffix), "[+0x%lx]", offset);
+                    name = file + suffix;
                 }
-
                 symbol_cache_[addr] = {name, category};
             } else {
                 symbol_cache_[addr] = {"unknown", FrameCategory::UNKNOWN};
@@ -139,7 +98,7 @@ std::string StackResolver::resolve(void* const* callstack, int frames,
 
         const CachedFrame& frame = symbol_cache_[addr];
 
-        if (!(filter_mask_ & (1 << static_cast<int>(frame.category)))) continue;
+        if (!(filter_mask_ & frame.category)) continue;
         if (!kernel_name.empty() && kernel_name == frame.name) continue;
 
         if (!frame.name.empty()) full_path += frame.name + ";";

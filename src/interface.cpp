@@ -60,10 +60,10 @@ extern "C" {
         printf("  --show-all-stalls         Show all stall reasons including STALL_NONE\n");
         printf("  -h, --help                Show this help message and exit\n");
         printf("\nProfiles:\n");
-        printf("  minimal  - App code + CUDA API functions (cudaMalloc, cudaMemcpy, etc.)\n");
-        printf("  standard - + System libraries (libc, pthread) [RECOMMENDED]\n");
-        printf("  full     - + Driver/Runtime internals + Unknown functions\n");
-        printf("  debug    - Everything including profiler overhead\n");
+        printf("  minimal  - Named application frames and CUDA API\n");
+        printf("  standard - + Main executable offsets for offline symbolization [DEFAULT]\n");
+        printf("  full     - + System, driver, runtime and unknown frames\n");
+        printf("  debug    - All frames including CUPTI and profiler internals\n");
         printf("\nExamples:\n");
         printf("  ./cuprof -f 999 -p standard ./my_cuda_app\n");
         printf("  ./cuprof --stall-mode ./my_cuda_app\n");

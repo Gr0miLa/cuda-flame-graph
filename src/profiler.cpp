@@ -85,13 +85,13 @@ void CudaProfiler::init() {
 
     const char* profile = std::getenv("PTI_PROFILE");
     config.filter_profile = profile ? profile : "";
-    uint32_t mask = FLAG_DEFAULT;
+    uint32_t mask = PROFILE_STANDARD;
     if (config.filter_profile == "minimal") {
-        mask = FLAG_APP | FLAG_CUDA_API;
+        mask = PROFILE_MINIMAL;
     } else if (config.filter_profile == "full") {
-        mask = FLAG_APP | FLAG_CUDA_ALL | FLAG_SYSTEM | FLAG_UNKNOWN;
+        mask = PROFILE_FULL;
     } else if (config.filter_profile == "debug") {
-        mask = 0xFFFFFFFF;
+        mask = PROFILE_DEBUG;
     } else {
         config.filter_profile = "standard";
     }

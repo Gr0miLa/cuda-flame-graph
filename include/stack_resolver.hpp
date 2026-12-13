@@ -5,31 +5,22 @@
 #include <string>
 #include <unordered_map>
 
-enum class FrameCategory {
-    APP,
-    CUDA_API,
-    CUDA_DRIVER,
-    CUDA_RUNTIME,
-    SYSTEM,
-    INTERNAL,
-    UNKNOWN,
-    DEBUG
+enum FrameCategory : uint32_t {
+    APP          = 1u << 0,
+    APP_OFFSET   = 1u << 1,
+    CUDA_API     = 1u << 2,
+    CUDA_DRIVER  = 1u << 3,
+    CUDA_RUNTIME = 1u << 4,
+    SYSTEM       = 1u << 5,
+    INTERNAL     = 1u << 6,
+    UNKNOWN      = 1u << 7
 };
 
-enum FrameFlags : uint32_t {
-    FLAG_APP          = 1 << 0,
-    FLAG_CUDA_API     = 1 << 1,
-    FLAG_CUDA_DRIVER  = 1 << 2,
-    FLAG_CUDA_RUNTIME = 1 << 3,
-    FLAG_SYSTEM       = 1 << 4,
-    FLAG_INTERNAL     = 1 << 5,
-    FLAG_UNKNOWN      = 1 << 6,
-    FLAG_DEBUG        = 1 << 7,
-
-    FLAG_CUDA         = FLAG_CUDA_API,
-    FLAG_CUDA_ALL     = FLAG_CUDA_API | FLAG_CUDA_DRIVER | FLAG_CUDA_RUNTIME,
-    FLAG_DEFAULT      = FLAG_APP | FLAG_CUDA_API | FLAG_SYSTEM
-};
+constexpr uint32_t PROFILE_MINIMAL = FrameCategory::APP | FrameCategory::CUDA_API;
+constexpr uint32_t PROFILE_STANDARD = PROFILE_MINIMAL | FrameCategory::APP_OFFSET;
+constexpr uint32_t PROFILE_FULL = PROFILE_STANDARD | FrameCategory::SYSTEM | FrameCategory::UNKNOWN |
+                                  FrameCategory::CUDA_DRIVER | FrameCategory::CUDA_RUNTIME;
+constexpr uint32_t PROFILE_DEBUG = PROFILE_FULL | FrameCategory::INTERNAL;
 
 struct CachedFrame {
     std::string name;
@@ -45,9 +36,10 @@ public:
     std::string clean_name(const char* mangled_name) const;
 
 private:
-    FrameCategory get_frame_category(const std::string& name) const;
+    FrameCategory get_frame_category(const std::string& name, const std::string& file,
+                                     bool main_executable) const;
 
-    uint32_t filter_mask_ = FLAG_DEFAULT;
+    uint32_t filter_mask_ = PROFILE_STANDARD;
     std::unordered_map<void*, CachedFrame> symbol_cache_;
 };
 
