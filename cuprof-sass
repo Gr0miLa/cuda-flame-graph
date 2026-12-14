@@ -199,11 +199,14 @@ if (( use_sass )); then
 fi
 
 if [[ -n "$flamegraph_path" ]]; then
+    new_svg="$(mktemp "${svg_output}.XXXXXX")" || fail "не удалось создать временный SVG"
+    trap 'rm -f -- "$new_svg"' EXIT
     flamegraph_command=("$flamegraph_path" --hash "$graph_input")
-    if ! "${flamegraph_command[@]}" >"$svg_output"; then
+    if ! "${flamegraph_command[@]}" >"$new_svg"; then
         fail "не удалось сделать SVG. Folded-файлы сохранены"
     fi
-    [[ -s "$svg_output" ]] || fail "получился пустой SVG: $svg_output"
+    [[ -s "$new_svg" ]] || fail "получился пустой SVG: $svg_output"
+    mv -fT -- "$new_svg" "$svg_output" || fail "не удалось сохранить $svg_output"
 fi
 
 printf '%s\n' \
