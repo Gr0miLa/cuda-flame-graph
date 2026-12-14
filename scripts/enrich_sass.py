@@ -22,6 +22,7 @@ INSTRUCTION_RE = re.compile(
 )
 PC_FRAME_RE = re.compile(r"^0x([0-9a-f]+)$")
 WEIGHT_RE = re.compile(r"^[1-9][0-9]*$")
+DEFAULT_DEMANGLER = "c++filt"
 
 
 class SassError(RuntimeError):
@@ -46,7 +47,7 @@ class SassFunction:
     original_name: str
     instructions: dict[int, str] = field(default_factory=dict)
     demangled_name: str = ""
-    short_name: str = ""
+    folded_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -105,16 +106,11 @@ class SassIndex:
         if not functions:
             return Resolution("unknown_architecture")
 
-        exact_matches = [
+        candidates = [
             function
             for function in functions
-            if function_name in {function.original_name, function.demangled_name}
+            if function_name in (function.original_name, function.demangled_name, function.folded_name)
         ]
-        candidates = exact_matches
-        if not candidates:
-            candidates = [
-                function for function in functions if function.short_name == function_name
-            ]
 
         if not candidates:
             return Resolution("unknown_function")
@@ -176,9 +172,16 @@ def parse_cuobjdump_sass(output: str) -> SassIndex:
     return SassIndex(functions)
 
 
-def _short_function_name(demangled_name: str) -> str:
-    name_without_parameters = demangled_name.split("(", maxsplit=1)[0].strip()
-    return name_without_parameters.rsplit("::", maxsplit=1)[-1]
+def remove_function_parameters(name: str) -> str:
+    depth = 0
+    for pos in range(name.rfind(")"), -1, -1):
+        if name[pos] == ")":
+            depth += 1
+        elif name[pos] == "(":
+            depth -= 1
+            if depth == 0:
+                return name[:pos]
+    return name
 
 
 def apply_demangled_names(
@@ -189,12 +192,12 @@ def apply_demangled_names(
             function.original_name, function.original_name
         ).strip()
         function.demangled_name = demangled_name
-        function.short_name = _short_function_name(demangled_name)
+        function.folded_name = remove_function_parameters(demangled_name)
     return index
 
 
 def demangle_function_names(
-    names: Sequence[str], tool: str = "cu++filt"
+    names: Sequence[str], tool: str = DEFAULT_DEMANGLER
 ) -> dict[str, str]:
     unique_names = list(dict.fromkeys(names))
     if not unique_names:
@@ -249,7 +252,7 @@ def run_cuobjdump(binary: Path, tool: str = "cuobjdump") -> str:
 def build_sass_index(
     binary: Path,
     cuobjdump: str = "cuobjdump",
-    demangler: str = "cu++filt",
+    demangler: str = DEFAULT_DEMANGLER,
 ) -> SassIndex:
     index = parse_cuobjdump_sass(run_cuobjdump(binary, cuobjdump))
     names = [function.original_name for function in index.functions]
@@ -389,7 +392,7 @@ def _parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--arch", required=True, help="CUDA architecture, e.g. sm_75")
     parser.add_argument("--cuobjdump", default="cuobjdump")
-    parser.add_argument("--demangler", default="cu++filt")
+    parser.add_argument("--demangler", default=DEFAULT_DEMANGLER)
     parser.add_argument("--input", type=Path, help="raw folded input")
     parser.add_argument("--output", type=Path, help="enriched folded output")
     parser.add_argument(
