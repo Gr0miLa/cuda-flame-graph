@@ -47,29 +47,35 @@ extern "C" {
     }
 
     void Usage() {
-        printf("CUDA C++ Profiler Loader\n");
-        printf("Usage: ./cuprof [options] [--] <application> [args]\n\n");
-        printf("Profiling:\n");
-        printf("  --stall-mode              Enable GPU PC sampling (default)\n");
-        printf("  --non-stall               Measure kernel time and sample CPU with perf\n");
-        printf("  -p, --profile <name>      Filter CPU frames (default: standard)\n");
-        printf("    minimal                 Named application frames and CUDA API\n");
-        printf("    standard                Also keep main executable offsets\n");
-        printf("    full                    Also keep system, driver, runtime and unknown frames\n");
-        printf("  -s, --sampling-period <N> Stall mode: 2^N GPU cycles, N = 5..31 (default: 12, 4096 cycles)\n");
-        printf("  -o, --output <path>       Write folded profile to a file\n");
-        printf("  -h, --help                Show this help message and exit\n");
-        printf("\nCPU sampling (--non-stall only):\n");
-        printf("  -f, --freq <Hz>           Set CPU sampling frequency (default: 99 Hz)\n");
-        printf("\nExperiments and diagnostics:\n");
-        printf("  -s, --sampling-period <name>  GPU-specific preset: min, low, mid, high, max\n");
-        printf("  --activity-buffer-kb <n>  Set CUPTI activity buffer size in KiB (default: 1024)\n");
-        printf("  --show-all-stalls         Include NONE and INVALID with positive latencySamples\n");
-        printf("  --profile debug           Include CUPTI and profiler internals\n");
-        printf("\nExamples:\n");
-        printf("  ./cuprof ./my_cuda_app\n");
-        printf("  ./cuprof -s 15 -o run.folded -- ./my_cuda_app\n");
-        printf("  ./cuprof --non-stall -f 99 ./my_cuda_app\n");
+        puts(R"(Usage: ./cuprof [options] [--] <application> [args...]
+
+Main options:
+  -o, --output <path>          Write folded stacks to a file (default: stdout)
+  -p, --profile <name>         Filter CPU frames (default: standard)
+      minimal                  Show named application frames and CUDA API calls
+      standard                 Also show offsets in the main executable
+      full                     Also show system, driver, runtime and unknown frames
+  -s, --sampling-period <N>    Sample every 2^N GPU cycles in stall mode
+                               N = 5..31 (default: 12, 4096 cycles)
+  -h, --help                   Show this help and exit
+
+Profiling modes:
+  --stall-mode                 Collect GPU PC samples and stall reasons (default)
+  --non-stall                  Measure GPU time and sample the CPU with perf
+
+CPU sampling (--non-stall only):
+  -f, --freq <Hz>              Set the CPU sampling frequency (default: 99 Hz)
+
+Experiments and diagnostics:
+  -s, --sampling-period <name> Use a GPU preset (min, low, mid, high, max)
+  -p, --profile debug          Include CUPTI and profiler internals
+  --activity-buffer-kb <KiB>   Set the CUPTI buffer size (4..65536, default: 1024)
+  --show-all-stalls            Include NONE and INVALID with positive latencySamples
+
+Examples:
+  ./cuprof ./my_cuda_app
+  ./cuprof -s 15 -o run.folded -- ./my_cuda_app
+  ./cuprof --non-stall -f 99 -- ./my_cuda_app)");
     }
 
     int ParseArgs(int argc, char* argv[]) {
@@ -91,21 +97,19 @@ extern "C" {
                     i += 2;
                 } else {
                     fprintf(stderr, "Error: %s requires a value.\n", arg);
-                    Usage();
                     exit(1);
                 }
             } else if (strcmp(arg, "-p") == 0 || strcmp(arg, "--profile") == 0) {
                 if (i + 1 < argc) {
                     std::string prof = argv[i + 1];
                     if (prof != "minimal" && prof != "standard" && prof != "full" && prof != "debug") {
-                        fprintf(stderr, "Error: Invalid profile '%s'. Choose from: minimal, standard, full, debug.\n", prof.c_str());
+                        fprintf(stderr, "Error: Invalid profile '%s'. Use minimal, standard, full or debug.\n", prof.c_str());
                         exit(1);
                     }
                     setenv("PTI_PROFILE", argv[i + 1], 1);
                     i += 2;
                 } else {
                     fprintf(stderr, "Error: %s requires a value.\n", arg);
-                    Usage();
                     exit(1);
                 }
             } else if (strcmp(arg, "--stall-mode") == 0 || strcmp(arg, "--non-stall") == 0) {
@@ -143,7 +147,7 @@ extern "C" {
                         buffer_kb < 4 || buffer_kb > 65536) {
                         fprintf(
                             stderr,
-                            "Error: Activity buffer size must be from 4 to 65536 KB.\n"
+                            "Error: Activity buffer size must be between 4 and 65536 KiB.\n"
                         );
                         exit(1);
                     }
@@ -155,7 +159,6 @@ extern "C" {
                         stderr,
                         "Error: --activity-buffer-kb requires a value.\n"
                     );
-                    Usage();
                     exit(1);
                 }
             } else if (strcmp(arg, "-o") == 0 || strcmp(arg, "--output") == 0) {
@@ -163,28 +166,27 @@ extern "C" {
                     setenv("PTI_FOLDED_OUTPUT", argv[i + 1], 1);
                     i += 2;
                 } else {
-                    fprintf(stderr, "Error: %s requires a path.\n", arg);
-                    Usage();
+                    fprintf(stderr, "Error: %s requires a value.\n", arg);
                     exit(1);
                 }
             } else if (strcmp(arg, "--show-all-stalls") == 0) {
                 setenv("PTI_SHOW_ALL_STALLS", "1", 1);
                 i += 1;
             } else if (strcmp(arg, "--") == 0) {
-                if (i + 1 == argc) {
-                    fprintf(stderr, "Error: Expected an application after --.\n");
-                    exit(1);
-                }
-                return i + 1;
+                ++i;
+                break;
             } else if (arg[0] != '-') {
                 break;
             } else {
-                fprintf(stderr, "Error: Unknown option %s\n", arg);
-                Usage();
+                fprintf(stderr, "Error: Unknown option '%s'. Try --help.\n", arg);
                 exit(1);
             }
         }
 
+        if (i == argc) {
+            fprintf(stderr, "Error: Specify a CUDA application.\n");
+            exit(1);
+        }
         return i;
     }
 }

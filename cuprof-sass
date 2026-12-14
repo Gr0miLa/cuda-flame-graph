@@ -13,37 +13,42 @@ flamegraph_path=""
 python_path="${PYTHON_BIN:-python3}"
 
 usage() {
-    printf '%s\n' \
-        "Запуск:" \
-        "  ./cuprof-sass --output ПРЕФИКС (--arch АРХИТЕКТУРА | --no-sass) [опции] [--] ПРОГРАММА [АРГУМЕНТЫ...]" \
-        "" \
-        "Опции:" \
-        "  -o, --output ПРЕФИКС     Префикс путей к файлам результатов" \
-        "  -a, --arch АРХИТЕКТУРА   Например sm_75" \
-        "  --no-sass                Пропустить дизассемблирование, для SVG использовать CPU-профиль" \
-        "  -p, --profile ПРОФИЛЬ    minimal, standard или full (по умолчанию выбор cuprof)" \
-        "  -s, --sampling-period N  Период 2^N циклов GPU, N от 5 до 31 (по умолчанию 12, 4096 циклов)" \
-        "  --cuprof ПУТЬ            Путь к cuprof (по умолчанию build/cuprof)" \
-        "  --flamegraph ПУТЬ        Путь к flamegraph.pl, если нужен SVG" \
-        "  -h, --help               Показать эту справку" \
-        "" \
-        "Эксперименты и диагностика:" \
-        "  -s, --sampling-period ИМЯ  Пресет GPU: min, low, mid, high или max" \
-        "  --profile debug          Включить кадры CUPTI и профилировщика" \
-        "" \
-        "Пример:" \
-        "  ./cuprof-sass -o results/manual/run1 -a sm_75 -s 12 \\" \
-        "    --flamegraph ../FlameGraph/flamegraph.pl -- \\" \
-        "    build/samples/matrixMul/matrixMul"
+    cat <<'HELP'
+Usage: ./cuprof-sass -o <prefix> (-a <arch> | --no-sass) [options] [--] <application> [args...]
+
+Main options:
+  -o, --output <prefix>        Set the output path prefix, e.g. results/run (required)
+  -p, --profile <name>         Filter CPU frames (default: standard)
+      minimal                  Show named application frames and CUDA API calls
+      standard                 Also show offsets in the main executable
+      full                     Also show system, driver, runtime and unknown frames
+  -s, --sampling-period <N>    Sample every 2^N GPU cycles in stall mode
+                               N = 5..31 (default: 12, 4096 cycles)
+  -h, --help                   Show this help and exit
+
+SASS and output:
+  -a, --arch <arch>            Set the GPU architecture for SASS, e.g. sm_75
+  --no-sass                    Skip disassembly and keep instruction addresses
+  --flamegraph <path>          Generate an SVG using the specified flamegraph.pl
+  --cuprof <path>              Set the profiler executable (default: build/cuprof)
+
+Experiments and diagnostics:
+  -s, --sampling-period <name> Use a GPU preset (min, low, mid, high, max)
+  -p, --profile debug          Include CUPTI and profiler internals
+
+Examples:
+  ./cuprof-sass -o run --no-sass -- ./my_cuda_app
+  ./cuprof-sass -o run -a sm_75 -s 12 --flamegraph ../FlameGraph/flamegraph.pl -- ./my_cuda_app
+HELP
 }
 
 fail() {
-    printf 'Ошибка: %s\n' "$1" >&2
+    printf 'Error: %s\n' "$1" >&2
     exit 1
 }
 
 require_value() {
-    [[ $# -ge 2 && -n "$2" ]] || fail "после $1 нужно указать значение"
+    [[ $# -ge 2 && -n "$2" ]] || fail "$1 requires a value."
 }
 
 while [[ $# -gt 0 ]]; do
@@ -86,7 +91,7 @@ while [[ $# -gt 0 ]]; do
             break
             ;;
         -*)
-            fail "неизвестная опция $1"
+            fail "Unknown option '$1'. Try --help."
             ;;
         *)
             break
@@ -94,11 +99,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-[[ -n "$output_prefix" ]] || fail "не указан --output"
+[[ -n "$output_prefix" ]] || fail "Specify an output prefix with -o or --output."
 if (( use_sass )) && [[ -z "$architecture" ]]; then
-    fail "укажите --arch для SASS или --no-sass для запуска без дизассемблирования"
+    fail "Specify --arch for SASS or use --no-sass to skip disassembly."
 fi
-[[ $# -gt 0 ]] || fail "нужно указать CUDA-программу"
+[[ $# -gt 0 ]] || fail "Specify a CUDA application."
 
 target=("$@")
 cpu_script="${project_dir}/scripts/enrich_cpu.py"
@@ -112,27 +117,27 @@ sass_folded="${output_prefix}_sass.folded"
 sass_stderr="${output_prefix}_sass.stderr"
 svg_output="${output_prefix}.svg"
 
-[[ -f "$cuprof_path" ]] || fail "не найден cuprof: $cuprof_path"
-[[ -x "$cuprof_path" ]] || fail "cuprof нельзя запустить: $cuprof_path"
-[[ -f "${target[0]}" ]] || fail "не найдена программа: ${target[0]}"
-[[ -x "${target[0]}" ]] || fail "программу нельзя запустить: ${target[0]}"
-[[ -f "$cpu_script" ]] || fail "не найден enrich_cpu.py: $cpu_script"
-[[ -f "$enrich_script" ]] || fail "не найден enrich_sass.py: $enrich_script"
-command -v "$python_path" >/dev/null 2>&1 || fail "не найден Python: $python_path"
+[[ -f "$cuprof_path" ]] || fail "Cannot find cuprof at $cuprof_path"
+[[ -x "$cuprof_path" ]] || fail "Cannot execute cuprof at $cuprof_path"
+[[ -f "${target[0]}" ]] || fail "Cannot find application at ${target[0]}"
+[[ -x "${target[0]}" ]] || fail "Cannot execute application at ${target[0]}"
+[[ -f "$cpu_script" ]] || fail "Cannot find enrich_cpu.py at $cpu_script"
+[[ -f "$enrich_script" ]] || fail "Cannot find enrich_sass.py at $enrich_script"
+command -v "$python_path" >/dev/null 2>&1 || fail "Cannot find Python executable $python_path"
 if [[ -n "$flamegraph_path" ]]; then
-    [[ -f "$flamegraph_path" ]] || fail "не найден flamegraph.pl: $flamegraph_path"
-    [[ -x "$flamegraph_path" ]] || fail "flamegraph.pl нельзя запустить: $flamegraph_path"
+    [[ -f "$flamegraph_path" ]] || fail "Cannot find flamegraph.pl at $flamegraph_path"
+    [[ -x "$flamegraph_path" ]] || fail "Cannot execute flamegraph.pl at $flamegraph_path"
 fi
 
 output_dir="$(dirname "$output_prefix")"
-mkdir -p "$output_dir" || fail "не удалось создать папку: $output_dir"
+mkdir -p "$output_dir" || fail "Cannot create output directory $output_dir"
 
 # Эти файлы относятся к raw-профилю. Старые версии нельзя оставлять рядом с
 # новым запуском: при ошибке SASS или FlameGraph их можно принять за свежие.
 rm -f -- "$cpu_folded" "$cpu_stderr" "$sass_folded" "$sass_stderr" "$svg_output" || \
-    fail "не удалось удалить старые результаты"
+    fail "Cannot remove previous results for $output_prefix."
 
-new_folded="$(mktemp "${raw_folded}.XXXXXX")" || fail "не удалось создать временный профиль"
+new_folded="$(mktemp "${raw_folded}.XXXXXX")" || fail "Cannot create a temporary folded file for $output_prefix."
 trap 'rm -f -- "$new_folded"' EXIT
 collection_command=(
     "$cuprof_path"
@@ -143,12 +148,12 @@ collection_command=(
     "${target[@]}"
 )
 if ! "${collection_command[@]}" >"$application_stdout" 2>"$profiler_stderr"; then
-    fail "не удалось снять профиль. Подробности: $profiler_stderr"
+    fail "Profiling failed. See $profiler_stderr"
 fi
-[[ -s "$new_folded" ]] || fail "получился пустой raw-файл: $raw_folded"
-[[ -s "$profiler_stderr" ]] || fail "нет статистики профайлера: $profiler_stderr"
+[[ -s "$new_folded" ]] || fail "No folded stacks collected. See $profiler_stderr"
+[[ -s "$profiler_stderr" ]] || fail "Missing profiler statistics in $profiler_stderr"
 
-mv -fT -- "$new_folded" "$raw_folded" || fail "не удалось сохранить $raw_folded"
+mv -fT -- "$new_folded" "$raw_folded" || fail "Cannot save $raw_folded"
 
 cpu_command=(
     "$python_path" "$cpu_script"
@@ -157,9 +162,9 @@ cpu_command=(
     --output "$cpu_folded"
 )
 if ! "${cpu_command[@]}" >/dev/null 2>"$cpu_stderr"; then
-    fail "не удалось восстановить CPU-имена. Raw-файл сохранён: $raw_folded. Подробности: $cpu_stderr"
+    fail "CPU symbol resolution failed. Raw profile saved to $raw_folded. See $cpu_stderr"
 fi
-[[ -s "$cpu_folded" ]] || fail "получился пустой CPU-файл: $cpu_folded"
+[[ -s "$cpu_folded" ]] || fail "Empty CPU profile at $cpu_folded"
 
 graph_input="$cpu_folded"
 if (( use_sass )); then
@@ -171,26 +176,26 @@ if (( use_sass )); then
         --output "$sass_folded"
     )
     if ! "${sass_command[@]}" >/dev/null 2>"$sass_stderr"; then
-        fail "не удалось добавить SASS. CPU-профиль сохранён: $cpu_folded. Подробности: $sass_stderr"
+        fail "SASS enrichment failed. CPU profile saved to $cpu_folded. See $sass_stderr"
     fi
-    [[ -s "$sass_folded" ]] || fail "получился пустой SASS-файл: $sass_folded"
-    [[ -s "$sass_stderr" ]] || fail "нет статистики SASS: $sass_stderr"
+    [[ -s "$sass_folded" ]] || fail "Empty SASS profile at $sass_folded"
+    [[ -s "$sass_stderr" ]] || fail "Missing SASS statistics in $sass_stderr"
     graph_input="$sass_folded"
 fi
 
 if [[ -n "$flamegraph_path" ]]; then
-    new_svg="$(mktemp "${svg_output}.XXXXXX")" || fail "не удалось создать временный SVG"
+    new_svg="$(mktemp "${svg_output}.XXXXXX")" || fail "Cannot create a temporary SVG for $output_prefix."
     trap 'rm -f -- "$new_svg"' EXIT
     flamegraph_command=("$flamegraph_path" --hash "$graph_input")
     if ! "${flamegraph_command[@]}" >"$new_svg"; then
-        fail "не удалось сделать SVG. Folded-файлы сохранены"
+        fail "SVG generation failed. Folded profiles are still available."
     fi
-    [[ -s "$new_svg" ]] || fail "получился пустой SVG: $svg_output"
-    mv -fT -- "$new_svg" "$svg_output" || fail "не удалось сохранить $svg_output"
+    [[ -s "$new_svg" ]] || fail "FlameGraph produced an empty SVG for $graph_input."
+    mv -fT -- "$new_svg" "$svg_output" || fail "Cannot save $svg_output"
 fi
 
 printf '%s\n' \
-    "Готово:" \
+    "Output files:" \
     "  stdout: $application_stdout" \
     "  raw:    $raw_folded" \
     "  CPU:    $cpu_folded"
@@ -198,5 +203,5 @@ if (( use_sass )); then
     printf '  SASS:   %s\n' "$sass_folded"
 fi
 if [[ -n "$flamegraph_path" ]]; then
-    printf '  SVG:  %s\n' "$svg_output"
+    printf '  SVG:    %s\n' "$svg_output"
 fi
