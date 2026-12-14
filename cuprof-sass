@@ -180,7 +180,12 @@ if (( use_sass )); then
     fi
     [[ -s "$sass_folded" ]] || fail "Empty SASS profile at $sass_folded"
     [[ -s "$sass_stderr" ]] || fail "Missing SASS statistics in $sass_stderr"
-    graph_input="$sass_folded"
+    if grep -m1 '^Warning: SASS skipped' "$sass_stderr" >&2; then
+        use_sass=0
+        rm -f -- "$sass_folded" || fail "Cannot remove redundant profile at $sass_folded"
+    else
+        graph_input="$sass_folded"
+    fi
 fi
 
 if [[ -n "$flamegraph_path" ]]; then

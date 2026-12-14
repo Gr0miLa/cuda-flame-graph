@@ -8,12 +8,14 @@ import argparse
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, Sequence, TextIO
 
 
 ARCH_RE = re.compile(r"^\s*arch\s*=\s*(sm_[0-9]+)\s*$")
+SECTION_RE = re.compile(r"SASS text section \d+ : x-([\w.$][\w.$-]*)\.(sm_\d+)\.elf\.bin")
 FUNCTION_RE = re.compile(r"^\s*Function\s*:\s*(\S.*?)\s*$")
 INSTRUCTION_RE = re.compile(
     r"^\s*/\*([0-9a-fA-F]+)\*/\s+"
@@ -23,6 +25,7 @@ INSTRUCTION_RE = re.compile(
 PC_FRAME_RE = re.compile(r"^0x([0-9a-f]+)$")
 WEIGHT_RE = re.compile(r"^[1-9][0-9]*$")
 DEFAULT_DEMANGLER = "c++filt"
+MAX_SASS_BYTES = 32 * 1024 * 1024
 
 
 class SassError(RuntimeError):
@@ -81,10 +84,16 @@ class EnrichmentStats:
 class SassIndex:
     def __init__(self, functions: Iterable[SassFunction]):
         self.functions = list(functions)
+        self.architectures = tuple(sorted({f.architecture for f in self.functions}))
+        self.by_name: dict[tuple[str, str], list[SassFunction]] = {}
+        self.index_names()
 
-    @property
-    def architectures(self) -> tuple[str, ...]:
-        return tuple(sorted({function.architecture for function in self.functions}))
+    def index_names(self) -> None:
+        self.by_name.clear()
+        for function in self.functions:
+            for name in {function.original_name, function.demangled_name, function.folded_name}:
+                if name:
+                    self.by_name.setdefault((function.architecture, name), []).append(function)
 
     def functions_for_architecture(self, architecture: str) -> list[SassFunction]:
         return [
@@ -102,16 +111,10 @@ class SassIndex:
         return sum(len(function.instructions) for function in functions)
 
     def resolve(self, architecture: str, function_name: str, pc_offset: int) -> Resolution:
-        functions = self.functions_for_architecture(architecture)
-        if not functions:
+        if architecture not in self.architectures:
             return Resolution("unknown_architecture")
 
-        candidates = [
-            function
-            for function in functions
-            if function_name in (function.original_name, function.demangled_name, function.folded_name)
-        ]
-
+        candidates = self.by_name.get((architecture, function_name))
         if not candidates:
             return Resolution("unknown_function")
         if len(candidates) != 1:
@@ -193,6 +196,7 @@ def apply_demangled_names(
         ).strip()
         function.demangled_name = demangled_name
         function.folded_name = remove_function_parameters(demangled_name)
+    index.index_names()
     return index
 
 
@@ -228,15 +232,18 @@ def demangle_function_names(
     return dict(zip(unique_names, demangled, strict=True))
 
 
-def run_cuobjdump(binary: Path, tool: str = "cuobjdump") -> str:
+def run_cuobjdump(
+    binary: Path, tool: str = "cuobjdump", *options: str, stdout: TextIO | None = None
+) -> str:
     if not binary.is_file():
         raise ToolExecutionError(f"binary does not exist: {binary}")
+    streams = {"capture_output": True} if stdout is None else {"stdout": stdout, "stderr": subprocess.PIPE}
     try:
         result = subprocess.run(
-            [tool, "-sass", str(binary)],
+            [tool, *(options or ("-sass",)), str(binary)],
             text=True,
-            capture_output=True,
             check=False,
+            **streams,
         )
     except FileNotFoundError as error:
         raise ToolExecutionError(f"cuobjdump not found: {tool}") from error
@@ -246,7 +253,7 @@ def run_cuobjdump(binary: Path, tool: str = "cuobjdump") -> str:
         raise ToolExecutionError(
             f"{tool} failed with exit code {result.returncode}: {detail}"
         )
-    return result.stdout
+    return result.stdout or ""
 
 
 def build_sass_index(
@@ -257,6 +264,64 @@ def build_sass_index(
     index = parse_cuobjdump_sass(run_cuobjdump(binary, cuobjdump))
     names = [function.original_name for function in index.functions]
     return apply_demangled_names(index, demangle_function_names(names, demangler))
+
+
+def build_profile_index(
+    binary: Path, architecture: str, rows: list[FoldedRow], cuobjdump: str, demangler: str
+) -> SassIndex:
+    listing = run_cuobjdump(binary, cuobjdump, "-arch", architecture, "-ltext")
+    names = []
+    for line in listing.splitlines():
+        match = SECTION_RE.fullmatch(line.strip())
+        if not match:
+            raise SassParseError(f"unexpected cuobjdump section: {line}")
+        if match[2] == architecture:
+            names.append(match[1])
+    if not names:
+        raise SassError(f"no text sections for architecture {architecture}")
+
+    sections = SassIndex(SassFunction(architecture, name) for name in names)
+    index = apply_demangled_names(sections, demangle_function_names(names, demangler))
+    selected: dict[str, set[int]] = {}
+    for row in rows:
+        candidates = index.by_name.get((architecture, row.frames[-3]), [])
+        if len(candidates) == 1:
+            selected.setdefault(candidates[0].original_name, set()).add(row.pc_offset)
+
+    print(f"Selected SASS functions: {len(selected)}", file=sys.stderr)
+    if not selected:
+        return index
+
+    with tempfile.NamedTemporaryFile(mode="w") as options, tempfile.TemporaryFile(mode="w+") as dump_file:
+        options.write("--function " + ",".join(selected) + "\n")
+        options.flush()
+        run_cuobjdump(
+            binary, cuobjdump, "-sass", "-arch", architecture, "-optf", options.name,
+            stdout=dump_file,
+        )
+        size = dump_file.seek(0, 2)
+        print(f"SASS dump bytes: {size}", file=sys.stderr)
+        if size > MAX_SASS_BYTES:
+            print(
+                f"Warning: SASS skipped. Dump size {size} bytes exceeds the limit of "
+                f"{MAX_SASS_BYTES} bytes. Keeping the original PC offsets.",
+                file=sys.stderr,
+            )
+            return index
+        dump_file.seek(0)
+        dump = parse_cuobjdump_sass(dump_file.read())
+
+    if architecture not in dump.architectures:
+        raise SassError(f"architecture {architecture} is absent from the SASS dump")
+    for function in index.functions:
+        name = function.original_name
+        if name not in selected:
+            continue
+        matches = dump.by_name.get((architecture, name), [])
+        if len(matches) == 1:
+            instructions = matches[0].instructions
+            function.instructions = {pc: instructions[pc] for pc in selected[name] if pc in instructions}
+    return index
 
 
 def parse_folded_line(line: str, line_number: int) -> FoldedRow:
@@ -290,6 +355,13 @@ def parse_folded_line(line: str, line_number: int) -> FoldedRow:
 def enrich_folded_lines(
     lines: Iterable[str], index: SassIndex, architecture: str
 ) -> tuple[list[str], EnrichmentStats]:
+    rows = (parse_folded_line(line, i) for i, line in enumerate(lines, 1))
+    return enrich_rows(rows, index, architecture)
+
+
+def enrich_rows(
+    rows: Iterable[FoldedRow], index: SassIndex, architecture: str
+) -> tuple[list[str], EnrichmentStats]:
     if architecture not in index.architectures:
         available = ", ".join(index.architectures) or "none"
         raise SassError(
@@ -298,20 +370,16 @@ def enrich_folded_lines(
 
     output: list[str] = []
     stats = EnrichmentStats()
-    for line_number, line in enumerate(lines, start=1):
-        try:
-            row = parse_folded_line(line, line_number)
-        except FoldedParseError:
-            stats.malformed_rows += 1
-            raise
-
+    for line_number, row in enumerate(rows, start=1):
         kernel = row.frames[-3]
         resolution = index.resolve(architecture, kernel, row.pc_offset)
 
         # A second pass would otherwise interpret the mnemonic as the kernel.
         if resolution.status == "unknown_function" and len(row.frames) >= 4:
             previous = index.resolve(architecture, row.frames[-4], row.pc_offset)
-            if previous.status == "resolved" and previous.mnemonic == kernel:
+            if previous.mnemonic == kernel or (
+                previous.status == "unknown_pc" and re.fullmatch(r"[A-Z][A-Z0-9_.]*", kernel)
+            ):
                 raise FoldedParseError(
                     f"line {line_number}: input appears to be already enriched"
                 )
@@ -341,15 +409,18 @@ def enrich_folded_lines(
 
 
 def enrich_folded_file(
-    input_path: Path, output_path: Path, index: SassIndex, architecture: str
+    input_path: Path, output_path: Path, binary: Path, architecture: str,
+    cuobjdump: str, demangler: str,
 ) -> EnrichmentStats:
     if input_path.resolve() == output_path.resolve():
         raise SassError("input and output paths must be different")
     if not input_path.is_file():
         raise SassError(f"folded input does not exist: {input_path}")
 
-    lines = input_path.read_text(encoding="utf-8").splitlines(keepends=True)
-    enriched, stats = enrich_folded_lines(lines, index, architecture)
+    with input_path.open(encoding="utf-8") as source:
+        rows = [parse_folded_line(line, i) for i, line in enumerate(source, 1)]
+    index = build_profile_index(binary, architecture, rows, cuobjdump, demangler)
+    enriched, stats = enrich_rows(rows, index, architecture)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text("".join(enriched), encoding="utf-8")
     return stats
@@ -409,6 +480,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if (args.input is None) != (args.output is None):
             raise SassError("--input and --output must be specified together")
+        if args.input is not None:
+            stats = enrich_folded_file(
+                args.input, args.output, args.binary, args.arch, args.cuobjdump, args.demangler
+            )
+            print_enrichment_stats(stats)
+            return 0
         index = build_sass_index(args.binary, args.cuobjdump, args.demangler)
         functions = index.functions_for_architecture(args.arch)
         if not functions:
@@ -416,11 +493,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SassError(
                 f"architecture {args.arch} is absent; available: {available}"
             )
-        if args.input is not None:
-            stats = enrich_folded_file(args.input, args.output, index, args.arch)
-            print_enrichment_stats(stats)
-            return 0
-    except SassError as error:
+    except (SassError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
