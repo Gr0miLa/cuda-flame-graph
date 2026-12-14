@@ -142,11 +142,6 @@ for source_dir in "${project_dir}"/samples/*; do
         raw_folded="${folded_dir}/${mode}.folded"
         profiler_stderr="${stderr_dir}/${mode}.stderr"
 
-        sampling_option=(--sampling-period "$mode")
-        if [[ "$mode" == exp* ]]; then
-            sampling_option=(--sampling-period-exp "${mode#exp}")
-        fi
-
         for ((run = 1; run <= repeats; ++run)); do
             time_file="${temp_dir}/time.txt"
             if [[ "$run" -eq 1 ]]; then
@@ -158,7 +153,7 @@ for source_dir in "${project_dir}"/samples/*; do
             fi
 
             /usr/bin/time -f '%e' -o "$time_file" \
-                "$cuprof_path" --stall-mode "${sampling_option[@]}" "$binary" \
+                "$cuprof_path" --stall-mode --sampling-period "${mode#exp}" "$binary" \
                 >"$stdout_file" 2>"$stderr_file" || \
                 fail "$sample/$mode: запуск $run завершился с ошибкой"
             seconds="$(<"$time_file")"

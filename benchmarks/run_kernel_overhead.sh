@@ -297,8 +297,8 @@ while IFS=$'\t' read -r name input size rows columns mode period buffer run; do
         python3 "$wall_timer" "$time_file" \
             "$cuprof" \
                 --stall-mode \
-                --folded-output "$folded_file" \
-                --sampling-period-exp "$period" \
+                --output "$folded_file" \
+                --sampling-period "$period" \
                 --activity-buffer-kb "$buffer" \
                 "$binary" "${benchmark_args[@]}" \
             > "$stdout_file" 2> "$stderr_file" || \

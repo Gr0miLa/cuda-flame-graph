@@ -5,9 +5,7 @@ set -o pipefail
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 output_prefix=""
-profile_args=()
-sampling_period=""
-sampling_period_exponent=""
+profiler_args=()
 architecture=""
 use_sass=1
 cuprof_path="${project_dir}/build/cuprof"
@@ -17,21 +15,24 @@ python_path="${PYTHON_BIN:-python3}"
 usage() {
     printf '%s\n' \
         "Запуск:" \
-        "  ./cuprof-sass --output ПУТЬ (--arch АРХИТЕКТУРА | --no-sass) [опции] -- ПРОГРАММА [АРГУМЕНТЫ...]" \
+        "  ./cuprof-sass --output ПРЕФИКС (--arch АРХИТЕКТУРА | --no-sass) [опции] [--] ПРОГРАММА [АРГУМЕНТЫ...]" \
         "" \
         "Опции:" \
-        "  --output ПУТЬ            Имя и путь для результатов" \
-        "  --arch АРХИТЕКТУРА       Например sm_75" \
+        "  -o, --output ПРЕФИКС     Префикс путей к файлам результатов" \
+        "  -a, --arch АРХИТЕКТУРА   Например sm_75" \
         "  --no-sass                Пропустить дизассемблирование, для SVG использовать CPU-профиль" \
-        "  -p, --profile ПРОФИЛЬ    minimal, standard, full или debug (по умолчанию выбор cuprof)" \
-        "  --sampling-period ПЕРИОД min, low, mid, high или max" \
-        "  --sampling-period-exp N  Точный период 2^N циклов, N от 5 до 31 (по умолчанию 12, 4096 циклов)" \
+        "  -p, --profile ПРОФИЛЬ    minimal, standard или full (по умолчанию выбор cuprof)" \
+        "  -s, --sampling-period N  Период 2^N циклов GPU, N от 5 до 31 (по умолчанию 12, 4096 циклов)" \
         "  --cuprof ПУТЬ            Путь к cuprof (по умолчанию build/cuprof)" \
         "  --flamegraph ПУТЬ        Путь к flamegraph.pl, если нужен SVG" \
         "  -h, --help               Показать эту справку" \
         "" \
+        "Эксперименты и диагностика:" \
+        "  -s, --sampling-period ИМЯ  Пресет GPU: min, low, mid, high или max" \
+        "  --profile debug          Включить кадры CUPTI и профилировщика" \
+        "" \
         "Пример:" \
-        "  ./cuprof-sass --output results/manual/run1 --arch sm_75 \\" \
+        "  ./cuprof-sass -o results/manual/run1 -a sm_75 -s 12 \\" \
         "    --flamegraph ../FlameGraph/flamegraph.pl -- \\" \
         "    build/samples/matrixMul/matrixMul"
 }
@@ -47,12 +48,12 @@ require_value() {
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --output)
+        -o|--output)
             require_value "$@"
             output_prefix="$2"
             shift 2
             ;;
-        --arch)
+        -a|--arch)
             require_value "$@"
             architecture="$2"
             shift 2
@@ -61,19 +62,9 @@ while [[ $# -gt 0 ]]; do
             use_sass=0
             shift
             ;;
-        -p|--profile)
+        -p|--profile|-s|--sampling-period)
             require_value "$@"
-            profile_args=(--profile "$2")
-            shift 2
-            ;;
-        --sampling-period)
-            require_value "$@"
-            sampling_period="$2"
-            shift 2
-            ;;
-        --sampling-period-exp)
-            require_value "$@"
-            sampling_period_exponent="$2"
+            profiler_args+=("$1" "$2")
             shift 2
             ;;
         --cuprof)
@@ -94,8 +85,11 @@ while [[ $# -gt 0 ]]; do
             shift
             break
             ;;
+        -*)
+            fail "неизвестная опция $1"
+            ;;
         *)
-            fail "неизвестная опция $1. Программу укажите после --"
+            break
             ;;
     esac
 done
@@ -104,17 +98,7 @@ done
 if (( use_sass )) && [[ -z "$architecture" ]]; then
     fail "укажите --arch для SASS или --no-sass для запуска без дизассемблирования"
 fi
-[[ $# -gt 0 ]] || fail "после -- нужно указать CUDA-программу"
-
-case "$sampling_period" in
-    ""|min|low|mid|high|max) ;;
-    *) fail "период должен быть min, low, mid, high или max" ;;
-esac
-if [[ -n "$sampling_period_exponent" ]] &&
-   { [[ ! "$sampling_period_exponent" =~ ^[0-9]+$ ]] ||
-     ((10#$sampling_period_exponent < 5 || 10#$sampling_period_exponent > 31)); }; then
-    fail "показатель периода должен быть целым числом от 5 до 31"
-fi
+[[ $# -gt 0 ]] || fail "нужно указать CUDA-программу"
 
 target=("$@")
 cpu_script="${project_dir}/scripts/enrich_cpu.py"
@@ -153,15 +137,11 @@ trap 'rm -f -- "$new_folded"' EXIT
 collection_command=(
     "$cuprof_path"
     --stall-mode
-    "${profile_args[@]}"
-    --folded-output "$new_folded"
+    "${profiler_args[@]}"
+    --output "$new_folded"
+    --
+    "${target[@]}"
 )
-if [[ -n "$sampling_period_exponent" ]]; then
-    collection_command+=(--sampling-period-exp "$sampling_period_exponent")
-elif [[ -n "$sampling_period" ]]; then
-    collection_command+=(--sampling-period "$sampling_period")
-fi
-collection_command+=("${target[@]}")
 if ! "${collection_command[@]}" >"$application_stdout" 2>"$profiler_stderr"; then
     fail "не удалось снять профиль. Подробности: $profiler_stderr"
 fi

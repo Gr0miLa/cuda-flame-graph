@@ -26,7 +26,7 @@ constexpr size_t MAX_KERNEL_NAME_LENGTH = 1024;
 struct ProfilerConfig {
     uint32_t frequency = 99;
     std::string filter_profile;
-    bool stall_mode = false;
+    bool stall_mode = true;
     bool show_all_stalls = false;
     bool debug = false;
     CUpti_ActivityPCSamplingPeriod sampling_period = CUPTI_ACTIVITY_PC_SAMPLING_PERIOD_LOW;

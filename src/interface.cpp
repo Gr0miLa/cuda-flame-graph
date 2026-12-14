@@ -1,4 +1,5 @@
 #include "profiler.hpp"
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -47,26 +48,28 @@ extern "C" {
 
     void Usage() {
         printf("CUDA C++ Profiler Loader\n");
-        printf("Usage: ./cuprof [options] <application> [args]\n\n");
-        printf("Options:\n");
-        printf("  -f, --freq <value>        Set sampling frequency in Hz (default: 99)\n");
-        printf("  -p, --profile <name>      Set filtering profile (default: standard)\n");
-        printf("  --stall-mode              Enable PC Sampling stall profiling (default: execution time)\n");
-        printf("  --sampling-period <name>  Select PC Sampling preset\n");
-        printf("                            Options: min, low, mid, high, max\n");
-        printf("  --sampling-period-exp <n> Set period to 2^n GPU cycles (n: 5..31, default: n=12, 4096 cycles)\n");
-        printf("  --activity-buffer-kb <n>  Set CUPTI activity buffer size in KB (default: 1024)\n");
-        printf("  --folded-output <path>    Write folded profile to a file\n");
-        printf("  --show-all-stalls         Show all stall reasons including STALL_NONE\n");
+        printf("Usage: ./cuprof [options] [--] <application> [args]\n\n");
+        printf("Profiling:\n");
+        printf("  --stall-mode              Enable GPU PC sampling (default)\n");
+        printf("  --non-stall               Measure kernel time and sample CPU with perf\n");
+        printf("  -p, --profile <name>      Filter CPU frames (default: standard)\n");
+        printf("    minimal                 Named application frames and CUDA API\n");
+        printf("    standard                Also keep main executable offsets\n");
+        printf("    full                    Also keep system, driver, runtime and unknown frames\n");
+        printf("  -s, --sampling-period <N> Stall mode: 2^N GPU cycles, N = 5..31 (default: 12, 4096 cycles)\n");
+        printf("  -o, --output <path>       Write folded profile to a file\n");
         printf("  -h, --help                Show this help message and exit\n");
-        printf("\nProfiles:\n");
-        printf("  minimal  - Named application frames and CUDA API\n");
-        printf("  standard - + Main executable offsets for offline symbolization [DEFAULT]\n");
-        printf("  full     - + System, driver, runtime and unknown frames\n");
-        printf("  debug    - All frames including CUPTI and profiler internals\n");
+        printf("\nCPU sampling (--non-stall only):\n");
+        printf("  -f, --freq <Hz>           Set CPU sampling frequency (default: 99 Hz)\n");
+        printf("\nExperiments and diagnostics:\n");
+        printf("  -s, --sampling-period <name>  GPU-specific preset: min, low, mid, high, max\n");
+        printf("  --activity-buffer-kb <n>  Set CUPTI activity buffer size in KiB (default: 1024)\n");
+        printf("  --show-all-stalls         Include NONE and INVALID with positive latencySamples\n");
+        printf("  --profile debug           Include CUPTI and profiler internals\n");
         printf("\nExamples:\n");
-        printf("  ./cuprof -f 999 -p standard ./my_cuda_app\n");
-        printf("  ./cuprof --stall-mode ./my_cuda_app\n");
+        printf("  ./cuprof ./my_cuda_app\n");
+        printf("  ./cuprof -s 15 -o run.folded -- ./my_cuda_app\n");
+        printf("  ./cuprof --non-stall -f 99 ./my_cuda_app\n");
     }
 
     int ParseArgs(int argc, char* argv[]) {
@@ -105,40 +108,32 @@ extern "C" {
                     Usage();
                     exit(1);
                 }
-            } else if (strcmp(arg, "--stall-mode") == 0) {
-                setenv("PTI_STALL_MODE", "1", 1);
+            } else if (strcmp(arg, "--stall-mode") == 0 || strcmp(arg, "--non-stall") == 0) {
+                setenv("PTI_STALL_MODE", strcmp(arg, "--stall-mode") == 0 ? "1" : "0", 1);
                 i += 1;
-            } else if (strcmp(arg, "--sampling-period") == 0) {
-                if (i + 1 < argc) {
-                    std::string period = argv[i + 1];
-                    if (period != "min" && period != "low" && period != "mid" && period != "high" && period != "max") {
-                        fprintf(stderr, "Error: Invalid sampling period '%s'. Choose from: min, low, mid, high, max.\n", period.c_str());
-                        exit(1);
-                    }
-                    setenv("PTI_SAMPLING_PERIOD", argv[i + 1], 1);
+            } else if (strcmp(arg, "-s") == 0 || strcmp(arg, "--sampling-period") == 0) {
+                if (i + 1 >= argc) {
+                    fprintf(stderr, "Error: %s requires a value.\n", arg);
+                    exit(1);
+                }
+                const std::string period = argv[i + 1];
+                if (period == "min" || period == "low" || period == "mid" ||
+                    period == "high" || period == "max") {
+                    setenv("PTI_SAMPLING_PERIOD", period.c_str(), 1);
                     unsetenv("PTI_SAMPLING_PERIOD_EXP");
-                    i += 2;
                 } else {
-                    fprintf(stderr, "Error: --sampling-period requires a value.\n");
-                    Usage();
-                    exit(1);
-                }
-            } else if (strcmp(arg, "--sampling-period-exp") == 0) {
-                if (i + 1 < argc) {
-                    char* end = nullptr;
-                    long exponent = std::strtol(argv[i + 1], &end, 10);
-                    if (end == argv[i + 1] || *end != '\0' ||
-                        exponent < 5 || exponent > 31) {
-                        fprintf(stderr, "Error: Sampling period exponent must be an integer from 5 to 31.\n");
+                    unsigned exponent = 0;
+                    const char* end = period.data() + period.size();
+                    const auto result = std::from_chars(period.data(), end, exponent);
+                    if (result.ec != std::errc{} || result.ptr != end || exponent < 5 || exponent > 31) {
+                        fprintf(stderr, "Error: Invalid sampling period '%s'. Expected 5..31 or min, low, mid, high, max.\n",
+                                period.c_str());
                         exit(1);
                     }
-                    setenv("PTI_SAMPLING_PERIOD_EXP", argv[i + 1], 1);
-                    i += 2;
-                } else {
-                    fprintf(stderr, "Error: --sampling-period-exp requires a value.\n");
-                    Usage();
-                    exit(1);
+                    setenv("PTI_SAMPLING_PERIOD_EXP", period.c_str(), 1);
+                    unsetenv("PTI_SAMPLING_PERIOD");
                 }
+                i += 2;
             } else if (strcmp(arg, "--activity-buffer-kb") == 0) {
                 if (i + 1 < argc) {
                     char* end = nullptr;
@@ -163,18 +158,24 @@ extern "C" {
                     Usage();
                     exit(1);
                 }
-            } else if (strcmp(arg, "--folded-output") == 0) {
+            } else if (strcmp(arg, "-o") == 0 || strcmp(arg, "--output") == 0) {
                 if (i + 1 < argc && argv[i + 1][0] != '\0') {
                     setenv("PTI_FOLDED_OUTPUT", argv[i + 1], 1);
                     i += 2;
                 } else {
-                    fprintf(stderr, "Error: --folded-output requires a path.\n");
+                    fprintf(stderr, "Error: %s requires a path.\n", arg);
                     Usage();
                     exit(1);
                 }
             } else if (strcmp(arg, "--show-all-stalls") == 0) {
                 setenv("PTI_SHOW_ALL_STALLS", "1", 1);
                 i += 1;
+            } else if (strcmp(arg, "--") == 0) {
+                if (i + 1 == argc) {
+                    fprintf(stderr, "Error: Expected an application after --.\n");
+                    exit(1);
+                }
+                return i + 1;
             } else if (arg[0] != '-') {
                 break;
             } else {
