@@ -64,6 +64,7 @@ int parsePositive(const char* text, const char* option) {
 int main(int argc, char** argv) {
     int width = 4096;
     int height = 4096;
+    int launches = 1;
     bool steady_mode = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -73,6 +74,8 @@ int main(int argc, char** argv) {
             width = parsePositive(argv[++i], "--width");
         } else if (argument == "--height" && i + 1 < argc) {
             height = parsePositive(argv[++i], "--height");
+        } else if (argument == "--launches" && i + 1 < argc) {
+            launches = parsePositive(argv[++i], "--launches");
         } else if (argument == "--mode" && i + 1 < argc) {
             std::string mode = argv[++i];
             if (mode == "steady") steady_mode = true;
@@ -82,7 +85,7 @@ int main(int argc, char** argv) {
             }
         } else if (argument == "-h" || argument == "--help") {
             std::cout << "Usage: conv2dOverhead [--width N] [--height N] "
-                      << "[--mode cold|steady]\n";
+                      << "[--launches N] [--mode cold|steady]\n";
             return EXIT_SUCCESS;
         } else {
             std::cerr << "Unknown or incomplete option: " << argument << '\n';
@@ -131,7 +134,9 @@ int main(int argc, char** argv) {
     checkCuda(cudaEventCreate(&stop), "create stop event");
     checkCuda(cudaEventRecord(start), "record start event");
 
-    Conv2DKernel<<<blocks, threads>>>(d_input, d_filter, d_output, width, height);
+    for (int i = 0; i < launches; ++i) {
+        Conv2DKernel<<<blocks, threads>>>(d_input, d_filter, d_output, width, height);
+    }
 
     checkCuda(cudaGetLastError(), "measured kernel launch");
     checkCuda(cudaEventRecord(stop), "record stop event");
@@ -142,6 +147,8 @@ int main(int argc, char** argv) {
     std::cerr << "Conv2DKernel width=" << width
               << " height=" << height
               << " mode=" << (steady_mode ? "steady" : "cold")
+              << " launches=" << launches
+              << " mean_ms=" << kernel_ms / launches
               << " kernel_ms=" << kernel_ms << '\n';
 
     checkCuda(cudaMemcpy(output.data(), d_output, image_bytes, cudaMemcpyDeviceToHost),

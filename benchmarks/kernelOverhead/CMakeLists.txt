@@ -23,7 +23,9 @@ add_executable(
     conv2d.cu
 )
 
-foreach(target matrixMulOverhead softmaxOverhead vectorAddOverhead geluOverhead conv2dOverhead)
+add_executable(emptyKernelOverhead emptyKernel.cu)
+
+foreach(target emptyKernelOverhead matrixMulOverhead softmaxOverhead vectorAddOverhead geluOverhead conv2dOverhead)
     set_property(
         TARGET ${target}
         PROPERTY CUDA_ARCHITECTURES "${PROFILER_SAMPLE_CUDA_ARCHITECTURES}"
