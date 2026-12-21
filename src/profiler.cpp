@@ -309,13 +309,14 @@ void CudaProfiler::finalize(FILE* output) {
         if (info_count > 0) {
             const uint64_t total_samples = gpu_profiler->pc_sampling_total_samples();
             const uint64_t dropped_samples = gpu_profiler->pc_sampling_dropped_samples();
-            const double drop_rate = total_samples == 0
-                ? 0.0
-                : 100.0 * static_cast<double>(dropped_samples) /
-                      static_cast<double>(total_samples);
             fprintf(stderr, "PC Sampling total samples: %lu\n", total_samples);
-            fprintf(stderr, "PC Sampling dropped samples: %lu (%.3f%%)\n",
-                    dropped_samples, drop_rate);
+            if (total_samples > 0) {
+                fprintf(stderr, "PC Sampling dropped samples: %lu (%.3f%%)\n",
+                        dropped_samples, 100.0 * dropped_samples / total_samples);
+            } else {
+                fprintf(stderr, "PC Sampling dropped samples: %lu (unavailable)\n",
+                        dropped_samples);
+            }
             fprintf(stderr, "PC Sampling period cycles: %lu\n",
                     gpu_profiler->pc_sampling_period_cycles());
         } else {
@@ -328,16 +329,24 @@ void CudaProfiler::finalize(FILE* output) {
         gpu_profiler->activity_buffer_capacity_bytes();
     const uint64_t activity_valid =
         gpu_profiler->activity_buffer_valid_bytes();
-    const double activity_utilization = activity_capacity == 0
-        ? 0.0
-        : 100.0 * static_cast<double>(activity_valid) /
-              static_cast<double>(activity_capacity);
-    fprintf(stderr, "CUPTI activity buffers completed: %lu\n",
-            gpu_profiler->activity_buffers_completed());
-    fprintf(stderr, "CUPTI activity buffer utilization: %.3f%%\n",
-            activity_utilization);
-    fprintf(stderr, "CUPTI activity records dropped: %lu\n",
-            gpu_profiler->activity_records_dropped());
+    const uint64_t completed = gpu_profiler->activity_buffers_completed();
+    const uint64_t query_errors = gpu_profiler->activity_drop_query_errors();
+    fprintf(stderr, "CUPTI activity buffers completed: %lu\n", completed);
+    fprintf(stderr, "CUPTI activity buffer capacity bytes: %lu\n", activity_capacity);
+    fprintf(stderr, "CUPTI activity buffer valid bytes: %lu\n", activity_valid);
+    if (activity_capacity > 0) {
+        fprintf(stderr, "CUPTI activity buffer utilization: %.3f%%\n",
+                100.0 * activity_valid / activity_capacity);
+    } else {
+        fprintf(stderr, "CUPTI activity buffer utilization: unavailable\n");
+    }
+    fprintf(stderr, "CUPTI activity drop query errors: %lu\n", query_errors);
+    if (completed > 0 && query_errors == 0) {
+        fprintf(stderr, "CUPTI activity records dropped: %lu\n",
+                gpu_profiler->activity_records_dropped());
+    } else {
+        fprintf(stderr, "CUPTI activity records dropped: unavailable\n");
+    }
     fprintf(stderr, "Kernel callback names truncated: %lu\n",
             gpu_profiler->callback_kernel_names_truncated());
     fprintf(stderr, "Kernel activity names truncated: %lu\n",

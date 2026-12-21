@@ -168,6 +168,10 @@ uint64_t GpuProfiler::activity_records_dropped() const noexcept {
     return activity_records_dropped_.load(std::memory_order_relaxed);
 }
 
+uint64_t GpuProfiler::activity_drop_query_errors() const noexcept {
+    return activity_drop_query_errors_.load(std::memory_order_relaxed);
+}
+
 uint64_t GpuProfiler::callback_kernel_names_truncated() const noexcept {
     return callback_kernel_names_truncated_.load(std::memory_order_relaxed);
 }
@@ -376,6 +380,8 @@ void CUPTIAPI GpuProfiler::complete_activity_buffer(
     if (result == CUPTI_SUCCESS) {
         profiler->activity_records_dropped_.fetch_add(
             static_cast<uint64_t>(dropped), std::memory_order_relaxed);
+    } else {
+        profiler->activity_drop_query_errors_.fetch_add(1, std::memory_order_relaxed);
     }
     profiler->activity_buffers_completed_.fetch_add(1, std::memory_order_relaxed);
     profiler->activity_buffer_capacity_bytes_.fetch_add(
