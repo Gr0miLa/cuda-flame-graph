@@ -106,23 +106,16 @@ fi
 [[ $# -gt 0 ]] || fail "Specify a CUDA application."
 
 target=("$@")
-cpu_script="${project_dir}/scripts/enrich_cpu.py"
-enrich_script="${project_dir}/scripts/enrich_sass.py"
+postprocess_script="${project_dir}/scripts/postprocess.py"
 raw_folded="${output_prefix}.folded"
 application_stdout="${output_prefix}.stdout"
 profiler_stderr="${output_prefix}.stderr"
-cpu_folded="${output_prefix}_cpu.folded"
-cpu_stderr="${output_prefix}_cpu.stderr"
-sass_folded="${output_prefix}_sass.folded"
-sass_stderr="${output_prefix}_sass.stderr"
-svg_output="${output_prefix}.svg"
 
 [[ -f "$cuprof_path" ]] || fail "Cannot find cuprof at $cuprof_path"
 [[ -x "$cuprof_path" ]] || fail "Cannot execute cuprof at $cuprof_path"
 [[ -f "${target[0]}" ]] || fail "Cannot find application at ${target[0]}"
 [[ -x "${target[0]}" ]] || fail "Cannot execute application at ${target[0]}"
-[[ -f "$cpu_script" ]] || fail "Cannot find enrich_cpu.py at $cpu_script"
-[[ -f "$enrich_script" ]] || fail "Cannot find enrich_sass.py at $enrich_script"
+[[ -f "$postprocess_script" ]] || fail "Cannot find postprocess.py at $postprocess_script"
 command -v "$python_path" >/dev/null 2>&1 || fail "Cannot find Python executable $python_path"
 if [[ -n "$flamegraph_path" ]]; then
     [[ -f "$flamegraph_path" ]] || fail "Cannot find flamegraph.pl at $flamegraph_path"
@@ -132,9 +125,7 @@ fi
 output_dir="$(dirname "$output_prefix")"
 mkdir -p "$output_dir" || fail "Cannot create output directory $output_dir"
 
-# Эти файлы относятся к raw-профилю. Старые версии нельзя оставлять рядом с
-# новым запуском: при ошибке SASS или FlameGraph их можно принять за свежие.
-rm -f -- "$cpu_folded" "$cpu_stderr" "$sass_folded" "$sass_stderr" "$svg_output" || \
+rm -f -- "${output_prefix}"{_cpu.folded,_cpu.stderr,_sass.folded,_sass.stderr,.svg} || \
     fail "Cannot remove previous results for $output_prefix."
 
 new_folded="$(mktemp "${raw_folded}.XXXXXX")" || fail "Cannot create a temporary folded file for $output_prefix."
@@ -155,58 +146,15 @@ fi
 
 mv -fT -- "$new_folded" "$raw_folded" || fail "Cannot save $raw_folded"
 
-cpu_command=(
-    "$python_path" "$cpu_script"
-    --input "$raw_folded"
-    --binary "${target[0]}"
-    --output "$cpu_folded"
-)
-if ! "${cpu_command[@]}" >/dev/null 2>"$cpu_stderr"; then
-    fail "CPU symbol resolution failed. Raw profile saved to $raw_folded. See $cpu_stderr"
-fi
-[[ -s "$cpu_folded" ]] || fail "Empty CPU profile at $cpu_folded"
-
-graph_input="$cpu_folded"
+postprocess_args=(--input "$raw_folded" --binary "${target[0]}" --output "$output_prefix")
 if (( use_sass )); then
-    sass_command=(
-        "$python_path" "$enrich_script"
-        --input "$cpu_folded"
-        --binary "${target[0]}"
-        --arch "$architecture"
-        --output "$sass_folded"
-    )
-    if ! "${sass_command[@]}" >/dev/null 2>"$sass_stderr"; then
-        fail "SASS enrichment failed. CPU profile saved to $cpu_folded. See $sass_stderr"
-    fi
-    [[ -s "$sass_folded" ]] || fail "Empty SASS profile at $sass_folded"
-    [[ -s "$sass_stderr" ]] || fail "Missing SASS statistics in $sass_stderr"
-    if grep -m1 '^Warning: SASS skipped' "$sass_stderr" >&2; then
-        use_sass=0
-        rm -f -- "$sass_folded" || fail "Cannot remove redundant profile at $sass_folded"
-    else
-        graph_input="$sass_folded"
-    fi
-fi
-
-if [[ -n "$flamegraph_path" ]]; then
-    new_svg="$(mktemp "${svg_output}.XXXXXX")" || fail "Cannot create a temporary SVG for $output_prefix."
-    trap 'rm -f -- "$new_svg"' EXIT
-    flamegraph_command=("$flamegraph_path" --hash "$graph_input")
-    if ! "${flamegraph_command[@]}" >"$new_svg"; then
-        fail "SVG generation failed. Folded profiles are still available."
-    fi
-    [[ -s "$new_svg" ]] || fail "FlameGraph produced an empty SVG for $graph_input."
-    mv -fT -- "$new_svg" "$svg_output" || fail "Cannot save $svg_output"
-fi
-
-printf '%s\n' \
-    "Output files:" \
-    "  stdout: $application_stdout" \
-    "  raw:    $raw_folded" \
-    "  CPU:    $cpu_folded"
-if (( use_sass )); then
-    printf '  SASS:   %s\n' "$sass_folded"
+    postprocess_args+=(--arch "$architecture")
+else
+    postprocess_args+=(--no-sass)
 fi
 if [[ -n "$flamegraph_path" ]]; then
-    printf '  SVG:    %s\n' "$svg_output"
+    postprocess_args+=(--flamegraph "$flamegraph_path")
 fi
+
+printf '%s\n' "Output files:" "  stdout: $application_stdout" "  raw:    $raw_folded"
+"$python_path" -u "$postprocess_script" "${postprocess_args[@]}"

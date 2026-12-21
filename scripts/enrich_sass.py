@@ -69,6 +69,7 @@ class FoldedRow:
 
 @dataclass
 class EnrichmentStats:
+    skip_warning: str | None = None
     rows_read: int = 0
     total_weight: int = 0
     resolved_rows: int = 0
@@ -83,6 +84,7 @@ class EnrichmentStats:
 
 class SassIndex:
     def __init__(self, functions: Iterable[SassFunction]):
+        self.skip_warning: str | None = None
         self.functions = list(functions)
         self.architectures = tuple(sorted({f.architecture for f in self.functions}))
         self.by_name: dict[tuple[str, str], list[SassFunction]] = {}
@@ -302,11 +304,11 @@ def build_profile_index(
         size = dump_file.seek(0, 2)
         print(f"SASS dump bytes: {size}", file=sys.stderr)
         if size > MAX_SASS_BYTES:
-            print(
+            index.skip_warning = (
                 f"Warning: SASS skipped. Dump size {size} bytes exceeds the limit of "
-                f"{MAX_SASS_BYTES} bytes. Keeping the original PC offsets.",
-                file=sys.stderr,
+                f"{MAX_SASS_BYTES} bytes. Keeping the original PC offsets."
             )
+            print(index.skip_warning, file=sys.stderr)
             return index
         dump_file.seek(0)
         dump = parse_cuobjdump_sass(dump_file.read())
@@ -369,7 +371,7 @@ def enrich_rows(
         )
 
     output: list[str] = []
-    stats = EnrichmentStats()
+    stats = EnrichmentStats(skip_warning=index.skip_warning)
     for line_number, row in enumerate(rows, start=1):
         kernel = row.frames[-3]
         resolution = index.resolve(architecture, kernel, row.pc_offset)
@@ -410,7 +412,7 @@ def enrich_rows(
 
 def enrich_folded_file(
     input_path: Path, output_path: Path, binary: Path, architecture: str,
-    cuobjdump: str, demangler: str,
+    cuobjdump: str = "cuobjdump", demangler: str = DEFAULT_DEMANGLER,
 ) -> EnrichmentStats:
     if input_path.resolve() == output_path.resolve():
         raise SassError("input and output paths must be different")
