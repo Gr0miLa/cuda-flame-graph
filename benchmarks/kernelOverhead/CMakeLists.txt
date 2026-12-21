@@ -25,7 +25,19 @@ add_executable(
 
 add_executable(emptyKernelOverhead emptyKernel.cu)
 
-foreach(target emptyKernelOverhead matrixMulOverhead softmaxOverhead vectorAddOverhead geluOverhead conv2dOverhead)
+set(samples_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../samples")
+add_executable(addGeluOverhead
+    addGeluMain.cpp
+    addGelu.cu
+    ${samples_dir}/vectorAdd/src/cuda/vectorAdd.cu
+    ${samples_dir}/gelu/src/cuda/gelu.cu
+)
+target_include_directories(addGeluOverhead PRIVATE ${samples_dir}/addGelu/src)
+
+add_executable(imagePipelineOverhead imagePipeline.cu)
+target_include_directories(imagePipelineOverhead PRIVATE ${samples_dir}/imagePipeline/src)
+
+foreach(target addGeluOverhead imagePipelineOverhead emptyKernelOverhead matrixMulOverhead softmaxOverhead vectorAddOverhead geluOverhead conv2dOverhead)
     set_property(
         TARGET ${target}
         PROPERTY CUDA_ARCHITECTURES "${PROFILER_SAMPLE_CUDA_ARCHITECTURES}"
