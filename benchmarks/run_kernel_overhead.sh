@@ -35,7 +35,16 @@ usage() {
         "Запуск:" \
         "  benchmarks/run_kernel_overhead.sh [опции]" \
         "" \
-        "Опции:" \
+        "Новые серии (без --run только расчёт):" \
+        "  --series night|grid,presets,repeated,empty,modes,validation [--run]" \
+        "  --resume ПАПКА       Продолжить сохранённую серию" \
+        "  --quick              Сокращённый раунд для проверки" \
+        "  --kernels СПИСОК     Нагрузки grid, presets, validation через запятую" \
+        "  --launches СПИСОК    Число запусков Conv2D для repeated" \
+        "  --runs N --seed N --seconds N --timeout N --min-mib N" \
+        "  --build ПАПКА --inputs ПАПКА --output НОВАЯ_ПАПКА" \
+        "" \
+        "Прежний режим:" \
         "  --runs N             Независимых запусков каждой конфигурации (по умолчанию 1)" \
         "  --mode РЕЖИМ         cold или steady (по умолчанию steady)" \
         "  --output ПАПКА       Папка для результатов" \
@@ -61,6 +70,386 @@ median() {
         }
     '
 }
+
+emit_job() {
+    local period=${3:--} buffer=${4:-1024} profile=${7:-standard}
+    if [[ $period == - ]]; then buffer=-; profile=-; fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$series" "$round" "$1" "$2" "${5:-steady}" "${6:-1}" "$period" "$buffer" "$profile"
+}
+
+round_jobs() {
+    local name size period kb count mode profile i sizes
+    case "$series" in
+        01_grid)
+            for name in "${kernels[@]}"; do
+                read -ra sizes <<< "${dimensions[$name]}"
+                for size in "${sizes[@]}"; do
+                    for ((i=0; i<controls; i++)); do emit_job "$name" "$size"; done
+                    for period in "${periods[@]}"; do
+                        for kb in "${buffers[@]}"; do emit_job "$name" "$size" "$period" "$kb"; done
+                    done
+                    if ((quick)); then break; fi
+                done
+            done ;;
+        02_presets)
+            for name in "${kernels[@]}"; do
+                read -ra sizes <<< "${dimensions[$name]}"
+                for period in min low mid high max; do emit_job "$name" "${sizes[1]}" "$period"; done
+            done ;;
+        03_repeated)
+            for count in "${launches[@]}"; do
+                emit_job conv2d 1024 - - steady "$count"
+                for period in 8 12 16; do
+                    for kb in 4 16 64 256 1024 4096; do
+                        emit_job conv2d 1024 "$period" "$kb" steady "$count"
+                    done
+                done
+            done ;;
+        04_empty|05_modes)
+            name=emptyKernel size=1
+            if [[ $series == 05_modes ]]; then name=conv2d size=2048; fi
+            for mode in cold steady; do
+                emit_job "$name" "$size" - - "$mode"
+                emit_job "$name" "$size" 12 1024 "$mode"
+            done
+            if [[ $series == 05_modes ]]; then
+                emit_job imagePipeline 1920x1080
+                for profile in minimal standard full debug; do
+                    emit_job imagePipeline 1920x1080 12 1024 steady 1 "$profile"
+                done
+            fi ;;
+        07_validation)
+            for name in "${kernels[@]}"; do
+                read -ra sizes <<< "${dimensions[$name]}"
+                for period in "${validation_periods[@]}"; do
+                    if ((round % 2)); then emit_job "$name" "${sizes[1]}"; fi
+                    emit_job "$name" "${sizes[1]}" "$period"
+                    if ((round % 2 == 0)); then emit_job "$name" "${sizes[1]}"; fi
+                done
+            done ;;
+    esac
+}
+
+make_plan() {
+    local key series round repeats
+    for key in "${selected[@]}"; do
+        series=${series_names[$key]}
+        repeats=${rounds:-${defaults[$key]}}
+        for ((round=1; round<=repeats; round++)); do
+            round_jobs | awk -F '\t' -v seed="$((seed + round + 1000 * 10#${series:0:2}))" '
+                BEGIN { srand(seed) }
+                $1=="07_validation" { print; next }
+                $1=="01_grid" && $7=="-" { base[++b]=$0; next }
+                { jobs[++n]=$0 }
+                function shuffle(a,len, i,j,x) {
+                    for(i=len;i>1;i--){j=1+int(rand()*i);x=a[j];a[j]=a[i];a[i]=x}
+                }
+                END {
+                    shuffle(jobs,n); shuffle(base,b)
+                    for(i=1;i<=n+b;i++) {
+                        if(int(i*b/(n+b))>k) print base[++k]
+                        else print jobs[++m]
+                    }
+                }'
+        done
+    done | awk '{print NR "\t" $0}'
+}
+
+read_metrics() {
+    awk -v prof="$period" -v kb="$kb" -v expected="$expected" -v count="$count" \
+        -v image="$is_image" -v profile="$profile" -v path="$attempt" -v rc="$rc" '
+        BEGIN { OFS="\t"; status="ok" }
+        FILENAME==ARGV[1] {
+            if(match($0,/kernel_ms=[^ ]+/)) ms=substr($0,RSTART+10,RLENGTH-10)
+            split($0,a,": "); v[a[1]]=a[2]
+            next
+        }
+        $1=="1" && $2=="baseline" {stage[$3]=$4; sum+=$4}
+        function num(key, x) {
+            x=v[key]
+            if (x !~ /^[0-9]+$/) { invalid=1; return "-" }
+            return x
+        }
+        function value(x) {return length(x) ? x : "-"}
+        END {
+            if(rc==124 || rc==137) status="timeout"
+            else if(rc!=0) status="failed"
+            else if(ms !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) status="missing_time"
+            else if(image && (length(stage)!=4 || (ms-sum)^2>0.000001)) status="invalid_stages"
+            if(prof!="-" && status=="ok") {
+                pc="PC Sampling "; act="CUPTI activity "
+                activities=num("GPU activities recorded"); info=num(pc "record-info entries")
+                cycles=num(pc "period cycles"); records=num(pc "records")
+                total=num(pc "total samples"); split(v[pc "dropped samples"],parts," ")
+                v["drops"]=parts[1]; drops=num("drops")
+                if(total>0) pct=sprintf("%.8f",100*drops/total)
+                unmatched=num(pc "unmatched records")
+                completed=num(act "buffers completed"); cap=num(act "buffer capacity bytes")
+                valid=num(act "buffer valid bytes"); errors=num(act "drop query errors")
+                lost=v[act "records dropped"]=="unavailable" ? "-" : num(act "records dropped")
+                if(cap>0) util=sprintf("%.8f",100*valid/cap)
+                file=path "/raw.folded"; rows=bytes=latency=0
+                while((ret=getline line < file)>0) {
+                    rows++; bytes+=length(line)+1
+                    if(!match(line,/ [0-9]+$/)) invalid=1
+                    else latency+=substr(line,RSTART+1)
+                }
+                close(file)
+                stacks=num("Unique stacks aggregated")
+                if(ret<0) {status="missing_folded"; rows=bytes=latency="-"}
+                else if(invalid || activities!=expected || info!=expected || stacks!=rows ||
+                        v["Filter profile"]!=profile || cycles<=0 || (prof~/^[0-9]+$/ && cycles!=2^prof) ||
+                        drops+0>total+0 || valid<=0 || valid+0>cap+0 || cap!=completed*kb*1024) status="invalid_metrics"
+                else if(errors+0 || lost=="-" || lost+0 || unmatched+0) status="incomplete"
+                else if(!rows) status="empty"
+            }
+            print status,value(ms),length(ms)?sprintf("%.9g",ms/count):"-",value(stage["grayscale"]),value(stage["gaussian"]),
+                value(stage["sobel"]),value(stage["threshold"]),value(activities),value(info),value(cycles),
+                value(records),value(total),value(drops),value(pct),value(unmatched),value(completed),
+                value(cap),value(valid),value(util),value(errors),value(lost),value(bytes),value(rows),value(latency)
+        }' "$attempt/stderr.log" "$attempt/stdout.log"
+}
+
+run_job() {
+    local id series round name size mode count period kb profile
+    IFS=$'\t' read -r id series round name size mode count period kb profile <<< "$1"
+    local folder="$output_dir/$series/$name/$size/$id" expected=$count is_image=0
+    mkdir -p "$folder"
+    attempt=$(mktemp -d "$folder/attempt_XXXXXX")
+    local -a cmd=() params=(--mode "$mode")
+    case "$name" in
+        imagePipeline) params=("$meta/inputs/$size.ppm" baseline "$mode"); expected=4; is_image=1 ;;
+        conv2d) params+=(--width "$size" --height "$size" --launches "$count") ;;
+        softmax) params+=(--rows "$size" --columns 4096) ;;
+        emptyKernel) ;;
+        *) params+=(--size "$size") ;;
+    esac
+    if [[ $mode == steady ]]; then expected=$((expected+1)); fi
+    if [[ $period != - ]]; then
+        cmd=("$build_dir/cuprof" --stall-mode -s "$period" --activity-buffer-kb "$kb"
+             --profile "$profile" -o "$attempt/raw.folded" --)
+    fi
+    cmd+=("$build_dir/benchmarks/kernelOverhead/${name}Overhead" "${params[@]}")
+    printf '%q ' "${cmd[@]}" > "$attempt/command.sh"
+    printf 'running\n' > "$attempt/status"
+    local rc=0 wall=- start=$EPOCHSECONDS limit=$job_timeout
+    if ((deadline-start < limit)); then limit=$((deadline-start)); fi
+    if ((limit<=0)); then printf "interrupted\n" > "$attempt/status"; stopped=1; return; fi
+    timeout -k 3 "$limit" python3 "$wall_timer" "$attempt/time" "${cmd[@]}" \
+        > "$attempt/stdout.log" 2> "$attempt/stderr.log" || rc=$?
+    if [[ -s $attempt/time ]]; then wall=$(<"$attempt/time"); fi
+    if ((rc==130 || rc==143 || (rc==124 && limit<job_timeout))); then
+        printf 'interrupted\n' > "$attempt/status"
+        stopped=1; return
+    fi
+    local metrics status
+    metrics=$(read_metrics)
+    status=${metrics%%$'\t'*}
+    printf '%s\n' "$status" > "$attempt/status"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$start" "$rc" "$wall" "$metrics" \
+        "${attempt#"$output_dir"/}" > "$attempt/row.tsv"
+    mv "$attempt/row.tsv" "$folder/result.tsv"
+    cat "$folder/result.tsv" >> "$output_dir/$series/runs.tsv"
+    if [[ $status != ok && $status != empty ]]; then
+        printf '%s\t%s\t%s\n' "$id" "$status" "$attempt" >> "$meta/errors.tsv"
+    fi
+    printf '%s %s %s period=%s buffer=%s %s (%ss)\n' "$series" "$name" "$size" "$period" "$kb" "$status" "$wall"
+}
+
+prepare_series() {
+    local name size file
+    mkdir -p "$meta/inputs"
+    cp "$plan" "$meta/jobs.tsv"
+    printf '%s\n' "$build_dir" > "$meta/build_dir"
+    printf 'seed\t%s\ncommand\t%s\n' "$seed" "$invocation" > "$meta/settings.tsv"
+    uname -a > "$meta/system.txt"
+    nvidia-smi > "$meta/gpu.txt" 2>&1 || true
+    if [[ -f $build_dir/CMakeCache.txt ]]; then
+        grep -E '^(CMAKE_BUILD_TYPE|CMAKE_CUDA_ARCHITECTURES|PROFILER_SAMPLE_CUDA_ARCHITECTURES|CMAKE_CUDA_COMPILER):' \
+            "$build_dir/CMakeCache.txt" >> "$meta/system.txt" || true
+    fi
+    local -a files=("$build_dir/cuprof" "$build_dir/libcupti_prof.so" "$meta/jobs.tsv" "$wall_timer")
+    while read -r name; do
+        files+=("$build_dir/benchmarks/kernelOverhead/${name}Overhead")
+    done < <(cut -f4 "$plan" | sort -u)
+    while read -r size; do
+        [[ $(head -n 2 "$inputs/$size.ppm" | tail -1) == "${size/x/ }" ]] || fail "неверный размер $size.ppm"
+        cp "$inputs/$size.ppm" "$meta/inputs/"
+        files+=("$meta/inputs/$size.ppm")
+    done < <(awk '$4=="imagePipeline"{print $5}' "$plan" | sort -u)
+    for file in "${files[@]}"; do
+        [[ $file != *Overhead && $file != */cuprof || -x $file ]] || fail "не найден исполняемый файл $file"
+    done
+    sha256sum "${files[@]}" > "$meta/sha256.txt"
+}
+
+refresh_tables() {
+    local line id series round name size rest file
+    declare -A seen=()
+    : > "$meta/pending.tmp"
+    while IFS= read -r line; do
+        read -r id series round name size rest <<< "$line"
+        if [[ ! ${seen[$series]+yes} ]]; then
+            mkdir -p "$output_dir/$series"
+            printf '%s\n' "$header" > "$output_dir/$series/runs.tmp"
+            seen[$series]=1
+        fi
+        file="$output_dir/$series/$name/$size/$id/result.tsv"
+        if [[ -s $file ]]; then
+            printf '%s\n' "$(<"$file")" >> "$output_dir/$series/runs.tmp"
+        else
+            printf '%s\n' "$line" >> "$meta/pending.tmp"
+        fi
+    done < "$meta/jobs.tsv"
+    for series in "${!seen[@]}"; do
+        mv "$output_dir/$series/runs.tmp" "$output_dir/$series/runs.tsv"
+    done
+    mv "$meta/pending.tmp" "$meta/pending.tsv"
+}
+
+run_series() {
+    local seed=42 rounds="" quick=0 controls=10 execute=0 resume="" max_seconds=21600 job_timeout=120 min_mib=1024
+    local inputs="$project_dir/results/experiments/20261221_validation_E1/inputs"
+    local -A series_names=([grid]=01_grid [presets]=02_presets [repeated]=03_repeated
+        [empty]=04_empty [modes]=05_modes [validation]=07_validation)
+    local -A defaults=([grid]=3 [presets]=3 [repeated]=5 [empty]=5 [modes]=5 [validation]=30)
+    local -A dimensions=([vectorAdd]="1048576 16777216 134217728" [gelu]="1048576 16777216 134217728"
+        [matrixMul]="512 2048 4096" [softmax]="1024 16384 65536" [conv2d]="1024 2048 4096"
+        [imagePipeline]="640x360 1920x1080 3840x2160")
+    local -a selected=() kernels=(vectorAdd gelu matrixMul softmax conv2d imagePipeline)
+    local -a periods=(5 6 8 10 12 14 16 18 20 24 31) buffers=(4 8 16 32 64 128 256 512 1024 2048 4096 8192 16384)
+    local -a launches=(1 10 50 100) validation_periods=(10 12 16)
+    local invocation value key kind=night
+    local resume_mode=$1
+    printf -v invocation '%q ' "$0" "$@"
+    build_dir="$project_dir/build/experiments-release"
+    output_dir=""
+    while (($#)); do
+        if [[ $resume_mode == --resume ]]; then
+            case "$1" in
+                --resume|--seconds|--timeout|--min-mib) ;;
+                *) fail "при продолжении параметры плана менять нельзя" ;;
+            esac
+        fi
+        case "$1" in
+            --run) execute=1; shift; continue ;;
+            --quick) quick=1; shift; continue ;;
+        esac
+        (($#>=2)) || fail "нужно значение для $1"
+        value=$2
+        case "$1" in
+            --series) IFS=, read -ra selected <<< "$value" ;;
+            --resume)
+                [[ $resume_mode == --resume && -z $resume ]] || fail "нельзя совмещать --resume и --series"
+                resume=$(realpath "$value"); execute=1 ;;
+            --inputs) inputs=$(realpath "$value") ;;
+            --build) build_dir=$(realpath "$value") ;;
+            --output) output_dir=$(realpath -m "$value") ;;
+            --kernels) IFS=, read -ra kernels <<< "$value" ;;
+            --runs|--seed|--seconds|--timeout|--min-mib)
+                [[ $value =~ ^[1-9][0-9]{0,8}$ ]] || fail "неверное значение $1"
+                case "$1" in
+                    --runs) rounds=$value ;;
+                    --seed) seed=$value ;;
+                    --seconds) max_seconds=$value ;;
+                    --timeout) job_timeout=$value ;;
+                    --min-mib) min_mib=$value ;;
+                esac ;;
+            --launches)
+                [[ $value =~ ^[1-9][0-9]{0,5}(,[1-9][0-9]{0,5})*$ ]] || fail "неверное число запусков"
+                IFS=, read -ra launches <<< "$value" ;;
+            *) fail "неизвестная опция $1" ;;
+        esac
+        shift 2
+    done
+    local base="$project_dir/results/experiments"
+    if [[ -n $resume ]]; then
+        output_dir=$resume
+        [[ -s $resume/metadata/jobs.tsv ]] || fail "нет сохранённого плана"
+        build_dir=$(<"$resume/metadata/build_dir")
+    else
+        if [[ ${selected[*]} == night ]]; then selected=(grid presets repeated empty modes); fi
+        ((${#selected[@]} && ${#kernels[@]})) || fail "пустой список серий или нагрузок"
+        local -A used=()
+        for key in "${selected[@]}"; do
+            [[ -n $key && ${series_names[$key]+yes} ]] || fail "неизвестная серия $key"
+            [[ ! ${used[$key]+yes} ]] || fail "повтор серии $key"
+            used[$key]=1
+        done
+        for key in "${kernels[@]}"; do
+            [[ -n $key && ${dimensions[$key]+yes} ]] || fail "неизвестная нагрузка $key"
+            [[ ! ${used[$key]+yes} ]] || fail "повтор нагрузки $key"
+            used[$key]=1
+        done
+        if [[ ${selected[*]} == validation ]]; then kind=validation; fi
+        if [[ -n $rounds && $quick == 1 ]]; then fail "--quick уже задаёт один раунд"; fi
+        if ((quick)); then
+            periods=(12 31); buffers=(4); controls=1; launches=(10); rounds=1; kind=pilot
+        fi
+        plan=$(mktemp)
+        trap 'rm -f -- "$plan"' EXIT
+        make_plan > "$plan"
+        awk '{n[$2]++} END{for(k in n) print k,n[k]; printf "Total %d, estimate %.1f min at 2 s/job\n",NR,NR/30}' "$plan"
+        ((execute)) || return 0
+        if [[ -z $output_dir ]]; then
+            mkdir -p "$base"
+            output_dir=$(mktemp -d "$base/$(date +%Y%m%d)_${kind}_XXXXXX")
+        else
+            mkdir "$output_dir" || fail "нужна новая папка"
+        fi
+    fi
+    printf 'Results: %s\n' "$output_dir"
+    exec 9>"$output_dir/.lock"
+    flock -n 9 || fail "серия уже запущена"
+    meta="$output_dir/metadata"
+    header=$'id\tseries\tround\tkernel\tsize\tmode\tlaunches\tperiod\tbuffer_kb\tprofile\tstarted_epoch\texit_code\twall_seconds\tstatus\tkernel_ms\tmean_ms\tgrayscale_ms\tgaussian_ms\tsobel_ms\tthreshold_ms\tactivities\tinfo_entries\tperiod_cycles\tpc_records\ttotal_samples\tdropped_samples\tdropped_percent\tunmatched_records\tactivity_buffers_completed\tcapacity_bytes\tvalid_bytes\tactivity_buffer_utilization_percent\tquery_errors\tactivity_records_dropped\tfolded_bytes\tfolded_rows\tlatency_samples\tdirectory'
+    if [[ -z $resume ]]; then
+        prepare_series
+        printf '%s\n' "${header%%$'\t'started_epoch*}" > "$meta/columns.tsv"
+        cp "${BASH_SOURCE[0]}" "$meta/runner.sh"
+    fi
+    for utility in timeout python3; do
+        command -v "$utility" >/dev/null || fail "не найден $utility"
+    done
+    sha256sum --check --quiet "$meta/sha256.txt" || fail "изменился план, сборка или входы"
+    printf '%s\t%s\n' "$EPOCHSECONDS" "$invocation" >> "$meta/sessions.tsv"
+    refresh_tables
+    local total pending done_count=0 elapsed eta line last_gpu=0 start_time=$SECONDS
+    total=$(wc -l < "$meta/jobs.tsv")
+    pending=$(wc -l < "$meta/pending.tsv")
+    local attempt="" stopped=0 deadline=$((EPOCHSECONDS+max_seconds))
+    trap 'if [[ -f $attempt/status && $(<"$attempt/status") == running ]]; then echo interrupted > "$attempt/status"; fi; refresh_tables; exit 130' INT TERM
+    while IFS= read -r line; do
+        if ((EPOCHSECONDS>=deadline)); then break; fi
+        if (($(df -Pm "$output_dir" | awk 'END{print $4}') < min_mib)); then
+            printf 'Disk reserve reached\n' >&2
+            break
+        fi
+        if ((EPOCHSECONDS-last_gpu>=60)); then
+            last_gpu=$EPOCHSECONDS
+            nvidia-smi --query-gpu=timestamp,temperature.gpu,clocks.sm,power.draw --format=csv,noheader,nounits \
+                >> "$meta/gpu.csv" 2>/dev/null || true
+        fi
+        elapsed=$((SECONDS-start_time))
+        eta=$((done_count ? elapsed*(pending-done_count)/done_count : pending*2))
+        printf '[%d/%d ETA %ds] ' "$((total-pending+done_count+1))" "$total" "$eta"
+        run_job "$line"
+        if ((stopped)); then break; fi
+        done_count=$((done_count+1))
+    done < "$meta/pending.tsv"
+    refresh_tables
+    printf 'Pending: %s\n' "$(wc -l < "$meta/pending.tsv")"
+    if [[ -s $meta/errors.tsv ]]; then
+        printf 'Errors: %s\n' "$meta/errors.tsv" >&2
+        return 1
+    fi
+}
+
+if [[ ${1:-} == --series || ${1:-} == --resume ]]; then
+    run_series "$@"
+    exit 0
+fi
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
